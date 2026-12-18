@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0B533C"/>
+  <rect x="28" y="28" width="456" height="456" rx="92" stroke="#D8B254" stroke-opacity="0.35" stroke-width="4"/>
+  <!-- Open Book Pages -->
+  <path d="M256 154C224 134 166 128 118 142C109.163 144.577 104 152.79 104 162V344C104 355.046 112.954 363.261 123.762 361.099C168.4 352.172 222.5 357.5 256 378C289.5 357.5 343.6 352.172 388.238 361.099C399.046 363.261 408 355.046 408 344V162C408 152.79 402.837 144.577 394 142C346 128 288 134 256 154Z" fill="#FBFBF8"/>
+  <path d="M256 154V378" stroke="#0B533C" stroke-width="8" stroke-linecap="round"/>
+  <!-- Gold Audio Waveform Accent -->
+  <path d="M164 232V268M188 214V286M212 228V272" stroke="#0E6B4E" stroke-width="12" stroke-linecap="round"/>
+  <path d="M300 228V272M324 214V286M348 232V268" stroke="#C59B38" stroke-width="12" stroke-linecap="round"/>
+  <!-- Gold Bookmark Ribbon -->
+  <path d="M294 137V208L316 194L338 208V135" fill="#D8B254"/>
+</svg>

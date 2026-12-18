@@ -1,0 +1,1263 @@
+import ePub, {type Book, type NavItem, type Rendition} from 'epubjs';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  ArrowLeft,
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  Headphones,
+  Highlighter,
+  List,
+  Maximize2,
+  Minimize2,
+  Search,
+  SlidersHorizontal,
+  Volume2,
+  X,
+} from 'lucide-react';
+import {useApp} from '../context/AppContext';
+import {useAudio} from '../context/AudioContext';
+import {getBookFile} from '../db/libraryDb';
+import {BUILTIN_FONTS, getCustomFontCssRules} from '../services/fontService';
+import {splitTextIntoSegments} from '../services/tts/ttsService';
+import type {HighlightColor, SpeechSegment} from '../types/library';
+import {PersistentPlayer} from './PersistentPlayer';
+
+interface TocFlatItem {
+  id: string;
+  label: string;
+  href: string;
+  depth: number;
+}
+
+interface SearchHit {
+  cfi: string;
+  excerpt: string;
+  chapterTitle: string;
+}
+
+const HIGHLIGHT_FILLS: Record<HighlightColor, string> = {
+  emerald: '#26AD80',
+  gold: '#D8B254',
+  sky: '#38BDF8',
+  rose: '#FB7185',
+};
+
+const PAGE_PALETTES = [
+  {id: 'paper', label: 'Paper', bg: '#FBFBF8', fg: '#111C16'},
+  {id: 'sepia', label: 'Warm Sepia', bg: '#F4ECD8', fg: '#3B2E1E'},
+  {id: 'forest', label: 'Forest Dark', bg: '#0E1512', fg: '#E6ECE7'},
+  {id: 'amoled', label: 'AMOLED', bg: '#000000', fg: '#F0F4F0'},
+];
+
+function flattenToc(items: NavItem[], depth = 0): TocFlatItem[] {
+  const out: TocFlatItem[] = [];
+  for (const item of items) {
+    out.push({
+      id: item.id || item.href,
+      label: item.label.trim(),
+      href: item.href,
+      depth,
+    });
+    if (item.subitems && item.subitems.length > 0) {
+      out.push(...flattenToc(item.subitems, depth + 1));
+    }
+  }
+  return out;
+}
+
+export const EpubReaderView: React.FC = () => {
+  const {
+    activeReaderBookId,
+    closeBookReader,
+    pendingJumpCfi,
+    clearPendingJumpCfi,
+    books,
+    positions,
+    bookmarks,
+    highlights,
+    customFonts,
+    settings,
+    t,
+    updateSettings,
+    saveReadingProgress,
+    addBookmark,
+    removeBookmark,
+    addHighlight,
+    logReadingTime,
+    pushToast,
+  } = useApp();
+
+  const {
+    track,
+    currentSegment,
+    isPlaying,
+    startNarration,
+    registerChapterAdvanceHandler,
+  } = useAudio();
+
+  const bookRecord = useMemo(
+    () => books.find((b) => b.id === activeReaderBookId) ?? null,
+    [activeReaderBookId, books],
+  );
+
+  const viewerRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const epubBookRef = useRef<Book | null>(null);
+  const renditionRef = useRef<Rendition | null>(null);
+  const spokenHighlightCfiRef = useRef<string | null>(null);
+  const currentCfiRef = useRef<string>('');
+  const currentChapterRef = useRef<{href: string; title: string}>({href: '', title: ''});
+  const locationsMovedRef = useRef(0);
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [toc, setToc] = useState<TocFlatItem[]>([]);
+  const [chapterTitle, setChapterTitle] = useState('');
+  const [progressPct, setProgressPct] = useState(0);
+  const [currentCfi, setCurrentCfi] = useState('');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const [panel, setPanel] = useState<'none' | 'toc' | 'search' | 'appearance'>('none');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+
+  const [selectionState, setSelectionState] = useState<{
+    cfiRange: string;
+    text: string;
+  } | null>(null);
+  const [noteInput, setNoteInput] = useState('');
+  const [showNoteBox, setShowNoteBox] = useState(false);
+
+  const bookHighlights = useMemo(
+    () => highlights.filter((h) => h.bookId === activeReaderBookId),
+    [activeReaderBookId, highlights],
+  );
+
+  const bookBookmarks = useMemo(
+    () => bookmarks.filter((b) => b.bookId === activeReaderBookId),
+    [activeReaderBookId, bookmarks],
+  );
+
+  const currentBookmark = useMemo(
+    () => bookBookmarks.find((b) => b.cfi === currentCfi) ?? null,
+    [bookBookmarks, currentCfi],
+  );
+
+  const getEffectiveColors = useCallback(() => {
+    if (!settings.reader.useThemeColors) {
+      return {
+        bg: settings.reader.backgroundColor,
+        fg: settings.reader.foregroundColor,
+      };
+    }
+    if (settings.theme === 'light') return {bg: '#FBFBF8', fg: '#111C16'};
+    if (settings.theme === 'amoled') return {bg: '#000000', fg: '#F3F6F3'};
+    return {bg: '#0E1512', fg: '#EBF0EC'};
+  }, [
+    settings.reader.backgroundColor,
+    settings.reader.foregroundColor,
+    settings.reader.useThemeColors,
+    settings.theme,
+  ]);
+
+  const applyRenditionStyles = useCallback(
+    (rendition: Rendition) => {
+      const {bg, fg} = getEffectiveColors();
+      const customCss = getCustomFontCssRules(customFonts);
+
+      rendition.themes.default({
+        'html, body': {
+          background: `${bg} !important`,
+          color: `${fg} !important`,
+          'font-family': `${settings.reader.fontFamily} !important`,
+          'font-size': `${settings.reader.fontSize}px !important`,
+          'font-weight': `${settings.reader.fontWeight} !important`,
+          'line-height': `${settings.reader.lineHeight} !important`,
+          'text-align': `${settings.reader.textAlign} !important`,
+          'padding-left': `${settings.reader.marginHorizontal}px !important`,
+          'padding-right': `${settings.reader.marginHorizontal}px !important`,
+          'padding-top': '18px !important',
+          'padding-bottom': '24px !important',
+        },
+        'p, div, span, li, blockquote': {
+          color: `${fg} !important`,
+          'font-family': `${settings.reader.fontFamily} !important`,
+          'line-height': `${settings.reader.lineHeight} !important`,
+        },
+        'h1, h2, h3, h4': {
+          color: `${fg} !important`,
+          'font-family': `${settings.reader.fontFamily} !important`,
+        },
+        a: {
+          color: '#26AD80 !important',
+        },
+      });
+
+      const contentsList = (rendition as unknown as {getContents?: () => Array<{document?: Document}>}).getContents?.() ?? [];
+      for (const content of contentsList) {
+        const doc = content.document;
+        if (!doc) continue;
+        let styleEl = doc.getElementById('thuta-reader-custom-fonts') as HTMLStyleElement | null;
+        if (!styleEl) {
+          styleEl = doc.createElement('style');
+          styleEl.id = 'thuta-reader-custom-fonts';
+          doc.head?.appendChild(styleEl);
+        }
+        styleEl.textContent = customCss;
+      }
+    },
+    [customFonts, getEffectiveColors, settings.reader],
+  );
+
+  // Sync style updates when appearance settings change
+  useEffect(() => {
+    if (renditionRef.current) {
+      applyRenditionStyles(renditionRef.current);
+    }
+  }, [applyRenditionStyles]);
+
+  // Render persisted highlights inside rendition
+  useEffect(() => {
+    const rendition = renditionRef.current;
+    if (!rendition) return;
+    for (const hl of bookHighlights) {
+      try {
+        rendition.annotations.remove(hl.cfiRange, 'highlight');
+      } catch {
+        // ignore if not added
+      }
+      try {
+        rendition.annotations.highlight(
+          hl.cfiRange,
+          {id: hl.id},
+          () => {},
+          `hl-${hl.color}`,
+          {
+            fill: HIGHLIGHT_FILLS[hl.color],
+            'fill-opacity': '0.32',
+            'mix-blend-mode': 'multiply',
+          },
+        );
+      } catch {
+        // ignore invalid range for current section
+      }
+    }
+  }, [bookHighlights, currentCfi]);
+
+  // Synchronize spoken sentence highlight during TTS playback
+  useEffect(() => {
+    const rendition = renditionRef.current;
+    if (!rendition) return;
+
+    if (spokenHighlightCfiRef.current) {
+      try {
+        rendition.annotations.remove(spokenHighlightCfiRef.current, 'highlight');
+      } catch {
+        // ignore
+      }
+      spokenHighlightCfiRef.current = null;
+    }
+
+    if (
+      settings.tts.highlightSpokenSentence &&
+      track?.bookId === activeReaderBookId &&
+      currentSegment?.cfiRange
+    ) {
+      try {
+        rendition.annotations.highlight(
+          currentSegment.cfiRange,
+          {spoken: true},
+          () => {},
+          'thuta-spoken-highlight',
+          {
+            fill: '#D8B254',
+            'fill-opacity': '0.42',
+          },
+        );
+        spokenHighlightCfiRef.current = currentSegment.cfiRange;
+        if (isPlaying) {
+          void rendition.display(currentSegment.cfiRange).catch(() => {});
+        }
+      } catch {
+        // ignore if CFI belongs to another chapter
+      }
+    }
+  }, [
+    activeReaderBookId,
+    currentSegment,
+    isPlaying,
+    settings.tts.highlightSpokenSentence,
+    track?.bookId,
+  ]);
+
+  // Initialize EPUB.js reader
+  useEffect(() => {
+    if (!activeReaderBookId || !viewerRef.current) return;
+    let cancelled = false;
+    setLoading(true);
+    setLoadError(null);
+    locationsMovedRef.current = 0;
+
+    (async () => {
+      try {
+        const buffer = await getBookFile(activeReaderBookId);
+        if (!buffer) throw new Error('Book binary is missing from IndexedDB.');
+        if (cancelled || !viewerRef.current) return;
+
+        const book = ePub(buffer);
+        epubBookRef.current = book;
+        await book.ready;
+        if (cancelled || !viewerRef.current) return;
+
+        const nav = await book.loaded.navigation;
+        const flatToc = flattenToc(nav?.toc || []);
+        setToc(flatToc);
+
+        const rendition = book.renderTo(viewerRef.current, {
+          width: '100%',
+          height: '100%',
+          flow: settings.reader.flow,
+          spread: 'none',
+          manager: settings.reader.flow === 'scrolled' ? 'continuous' : 'default',
+        });
+        renditionRef.current = rendition;
+
+        rendition.hooks.content.register((contents: {document: Document}) => {
+          const doc = contents.document;
+          if (!doc) return;
+          const styleEl = doc.createElement('style');
+          styleEl.id = 'thuta-reader-custom-fonts';
+          styleEl.textContent = getCustomFontCssRules(customFonts);
+          doc.head?.appendChild(styleEl);
+        });
+
+        applyRenditionStyles(rendition);
+
+        const startTarget = pendingJumpCfi || positions[activeReaderBookId]?.cfi || undefined;
+        try {
+          await rendition.display(startTarget);
+        } catch {
+          await rendition.display();
+        }
+        if (pendingJumpCfi) clearPendingJumpCfi();
+
+        rendition.on('relocated', (location: {start?: {cfi?: string; href?: string; percentage?: number; displayed?: {page?: number; total?: number}}}) => {
+          const cfi = location?.start?.cfi || '';
+          const href = location?.start?.href || '';
+          const pct = Math.round(((location?.start?.percentage ?? 0) * 100) * 10) / 10;
+          const matchedToc = flatToc.find((item) => href && item.href.includes(href.split('#')[0]));
+          const resolvedTitle = matchedToc?.label || bookRecord?.title || 'Chapter';
+
+          currentCfiRef.current = cfi;
+          currentChapterRef.current = {href, title: resolvedTitle};
+          setCurrentCfi(cfi);
+          setChapterTitle(resolvedTitle);
+          setProgressPct(pct);
+          locationsMovedRef.current += 1;
+
+          if (cfi) {
+            void saveReadingProgress({
+              bookId: activeReaderBookId,
+              cfi,
+              percentage: pct,
+              chapterHref: href,
+              chapterTitle: resolvedTitle,
+              currentPage: location?.start?.displayed?.page ?? 1,
+              totalPages: location?.start?.displayed?.total ?? 1,
+              updatedAt: Date.now(),
+            });
+          }
+        });
+
+        rendition.on('selected', (cfiRange: string, contents: {window: Window}) => {
+          const selText = contents?.window?.getSelection?.()?.toString()?.trim() || '';
+          if (selText) {
+            setSelectionState({cfiRange, text: selText});
+            setShowNoteBox(false);
+            setNoteInput('');
+          }
+        });
+
+        // Generate locations asynchronously for accurate percentage tracking
+        book.locations.generate(1024).catch(() => {});
+
+        if (!cancelled) setLoading(false);
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : 'Unable to render EPUB.');
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (locationsMovedRef.current > 0 && activeReaderBookId) {
+        void logReadingTime(activeReaderBookId, 0, locationsMovedRef.current);
+      }
+      try {
+        renditionRef.current?.destroy();
+      } catch {
+        // ignore
+      }
+      try {
+        epubBookRef.current?.destroy();
+      } catch {
+        // ignore
+      }
+      renditionRef.current = null;
+      epubBookRef.current = null;
+    };
+    // Re-init reader only when active book or flow layout changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeReaderBookId, settings.reader.flow]);
+
+  // Periodic reading time tracker (every 15 seconds while open)
+  useEffect(() => {
+    if (!activeReaderBookId) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void logReadingTime(activeReaderBookId, 15, 0);
+      }
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [activeReaderBookId, logReadingTime]);
+
+  // Keyboard navigation
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'ArrowRight') void renditionRef.current?.next();
+      if (e.key === 'ArrowLeft') void renditionRef.current?.prev();
+      if (e.key === 'Escape' && panel !== 'none') setPanel('none');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [panel]);
+
+  const extractVisibleChapterSegments = useCallback((): SpeechSegment[] => {
+    const rendition = renditionRef.current as unknown as {
+      getContents?: () => Array<{document?: Document; cfiFromRange?: (r: Range) => string}>;
+    } | null;
+    const contents = rendition?.getContents?.()?.[0];
+    const doc = contents?.document;
+    if (!doc?.body) return [];
+
+    const nodes = Array.from(doc.body.querySelectorAll('p, h1, h2, h3, h4, li, blockquote'));
+    const segments: SpeechSegment[] = [];
+    let index = 0;
+
+    for (const el of nodes) {
+      const rawText = el.textContent?.replace(/\s+/g, ' ').trim() || '';
+      if (!rawText) continue;
+
+      let cfiRange: string | undefined;
+      if (contents?.cfiFromRange) {
+        try {
+          const range = doc.createRange();
+          range.selectNodeContents(el);
+          cfiRange = contents.cfiFromRange(range);
+        } catch {
+          cfiRange = undefined;
+        }
+      }
+
+      const subChunks = splitTextIntoSegments(rawText);
+      for (const sub of subChunks) {
+        segments.push({
+          index: index++,
+          text: sub.text,
+          cfiRange,
+        });
+      }
+    }
+
+    if (segments.length === 0) {
+      const fallbackText = doc.body.textContent || '';
+      return splitTextIntoSegments(fallbackText);
+    }
+    return segments;
+  }, []);
+
+  const handleListenCurrentChapter = useCallback(async () => {
+    if (!bookRecord) return;
+    const segments = extractVisibleChapterSegments();
+    if (segments.length === 0) {
+      pushToast('error', 'No readable text found on this chapter.');
+      return;
+    }
+    await startNarration({
+      bookId: bookRecord.id,
+      bookTitle: bookRecord.title,
+      chapterTitle: chapterTitle || bookRecord.title,
+      chapterHref: currentChapterRef.current.href || 'chapter',
+      segments,
+    });
+  }, [bookRecord, chapterTitle, extractVisibleChapterSegments, pushToast, startNarration]);
+
+  // Register chapter auto-advance for audiobook playback
+  useEffect(() => {
+    registerChapterAdvanceHandler(async () => {
+      const rendition = renditionRef.current;
+      const book = epubBookRef.current;
+      if (!rendition || !book || !bookRecord) return false;
+
+      const spine = book.spine as unknown as {
+        spineItems?: Array<{href: string; index: number}>;
+        get?: (target: string) => {index: number} | null;
+      };
+      const items = spine?.spineItems || [];
+      const curIdx = items.findIndex((i) =>
+        currentChapterRef.current.href.includes(i.href),
+      );
+      if (curIdx >= 0 && curIdx + 1 < items.length) {
+        const nextItem = items[curIdx + 1];
+        await rendition.display(nextItem.href);
+        await new Promise((r) => setTimeout(r, 350));
+        const segments = extractVisibleChapterSegments();
+        if (segments.length > 0) {
+          await startNarration({
+            bookId: bookRecord.id,
+            bookTitle: bookRecord.title,
+            chapterTitle: currentChapterRef.current.title || nextItem.href,
+            chapterHref: nextItem.href,
+            segments,
+            startIndex: 0,
+          });
+          return true;
+        }
+      }
+      return false;
+    });
+    return () => registerChapterAdvanceHandler(null);
+  }, [bookRecord, extractVisibleChapterSegments, registerChapterAdvanceHandler, startNarration]);
+
+  const handleToggleBookmark = async () => {
+    if (!bookRecord || !currentCfi) return;
+    if (currentBookmark) {
+      await removeBookmark(currentBookmark.id);
+      pushToast('info', 'Bookmark removed.');
+      return;
+    }
+    const segments = extractVisibleChapterSegments();
+    const excerpt = segments[0]?.text?.slice(0, 140) || chapterTitle || bookRecord.title;
+    await addBookmark({
+      bookId: bookRecord.id,
+      cfi: currentCfi,
+      chapterTitle: chapterTitle || bookRecord.title,
+      excerpt,
+      note: '',
+    });
+    pushToast('success', 'Bookmark saved.');
+  };
+
+  const handleCreateHighlight = async (color: HighlightColor) => {
+    if (!selectionState || !bookRecord) return;
+    await addHighlight({
+      bookId: bookRecord.id,
+      cfiRange: selectionState.cfiRange,
+      text: selectionState.text,
+      note: noteInput.trim(),
+      color,
+      chapterTitle: chapterTitle || bookRecord.title,
+    });
+    setSelectionState(null);
+    setShowNoteBox(false);
+    setNoteInput('');
+    pushToast('success', 'Highlight saved.');
+  };
+
+  const handleSpeakSelection = async () => {
+    if (!selectionState || !bookRecord) return;
+    const segments = splitTextIntoSegments(selectionState.text).map((s) => ({
+      ...s,
+      cfiRange: selectionState.cfiRange,
+    }));
+    await startNarration({
+      bookId: bookRecord.id,
+      bookTitle: bookRecord.title,
+      chapterTitle: `${chapterTitle || 'Selection'}`,
+      chapterHref: `${currentChapterRef.current.href}-sel`,
+      segments,
+      startIndex: 0,
+    });
+    setSelectionState(null);
+  };
+
+  const handleSearchInBook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const book = epubBookRef.current;
+    const q = searchQuery.trim();
+    if (!book || !q) return;
+
+    setSearching(true);
+    setSearchHits([]);
+    try {
+      const spine = book.spine as unknown as {
+        spineItems?: Array<{
+          href: string;
+          load: (loader: unknown) => Promise<unknown>;
+          find: (query: string) => Array<{cfi: string; excerpt: string}>;
+          unload: () => void;
+        }>;
+      };
+      const items = spine?.spineItems || [];
+      const hits: SearchHit[] = [];
+
+      for (const item of items) {
+        try {
+          await item.load(book.load.bind(book));
+          const found = item.find(q);
+          const matchedToc = toc.find((tItem) => tItem.href.includes(item.href));
+          for (const f of found.slice(0, 8)) {
+            hits.push({
+              cfi: f.cfi,
+              excerpt: f.excerpt,
+              chapterTitle: matchedToc?.label || item.href,
+            });
+          }
+        } catch {
+          // ignore chapter load failure
+        } finally {
+          try {
+            item.unload();
+          } catch {
+            // ignore
+          }
+        }
+        if (hits.length >= 40) break;
+      }
+      setSearchHits(hits);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement && rootRef.current?.requestFullscreen) {
+        await rootRef.current.requestFullscreen();
+        setIsFullscreen(true);
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        setIsFullscreen(false);
+      }
+    } catch {
+      setIsFullscreen((prev) => !prev);
+    }
+  };
+
+  const jumpChapter = async (dir: -1 | 1) => {
+    const book = epubBookRef.current;
+    const rendition = renditionRef.current;
+    if (!book || !rendition) return;
+    const spine = book.spine as unknown as {
+      spineItems?: Array<{href: string}>;
+    };
+    const items = spine?.spineItems || [];
+    const curIdx = items.findIndex((i) => currentChapterRef.current.href.includes(i.href));
+    const targetIdx = curIdx >= 0 ? curIdx + dir : dir > 0 ? 1 : 0;
+    if (targetIdx >= 0 && targetIdx < items.length) {
+      await rendition.display(items[targetIdx].href);
+    }
+  };
+
+  if (!activeReaderBookId || !bookRecord) return null;
+  const {bg} = getEffectiveColors();
+
+  return (
+    <div
+      ref={rootRef}
+      className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+    >
+      {/* Reader Header */}
+      <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 sm:px-4 pt-safe">
+        <div className="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={closeBookReader}
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium hover:bg-[var(--bg-surface-muted)] shrink-0"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span className="hidden sm:inline">{t.reader.backToLibrary}</span>
+          </button>
+          <div className="min-w-0 pl-1">
+            <p className="truncate text-sm font-semibold">{bookRecord.title}</p>
+            <p className="truncate text-[11px] text-[var(--text-muted)] font-mono-num">
+              {chapterTitle || bookRecord.author} · {progressPct}%
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleListenCurrentChapter()}
+            aria-label={t.reader.listenChapter}
+            title={t.reader.listenChapter}
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-emerald-soft)] px-3 text-xs font-semibold text-[var(--accent-emerald)] hover:bg-[var(--accent-emerald)] hover:text-white transition-colors"
+          >
+            <Headphones className="h-4 w-4" />
+            <span className="hidden md:inline">{t.reader.listenChapter}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleToggleBookmark()}
+            aria-label={t.reader.addBookmark}
+            title={t.reader.addBookmark}
+            className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-[var(--bg-surface-muted)] ${
+              currentBookmark ? 'text-[var(--accent-gold)]' : ''
+            }`}
+          >
+            <Bookmark className={`h-4 w-4 ${currentBookmark ? 'fill-current' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPanel((p) => (p === 'toc' ? 'none' : 'toc'))}
+            aria-label={t.reader.toc}
+            title={t.reader.toc}
+            className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-[var(--bg-surface-muted)] ${
+              panel === 'toc' ? 'bg-[var(--bg-surface-muted)] text-[var(--accent-emerald)]' : ''
+            }`}
+          >
+            <List className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPanel((p) => (p === 'search' ? 'none' : 'search'))}
+            aria-label={t.reader.searchBook}
+            title={t.reader.searchBook}
+            className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-[var(--bg-surface-muted)] ${
+              panel === 'search' ? 'bg-[var(--bg-surface-muted)] text-[var(--accent-emerald)]' : ''
+            }`}
+          >
+            <Search className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPanel((p) => (p === 'appearance' ? 'none' : 'appearance'))}
+            aria-label={t.reader.appearance}
+            title={t.reader.appearance}
+            className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-[var(--bg-surface-muted)] ${
+              panel === 'appearance'
+                ? 'bg-[var(--bg-surface-muted)] text-[var(--accent-emerald)]'
+                : ''
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void toggleFullscreen()}
+            aria-label={isFullscreen ? t.reader.exitFullscreen : t.reader.fullscreen}
+            className="hidden sm:flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl hover:bg-[var(--bg-surface-muted)]"
+          >
+            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Reader Viewport */}
+      <div className="relative flex-1 overflow-hidden" style={{backgroundColor: bg}}>
+        {loading && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--bg-canvas)]/90">
+            <p className="text-sm font-medium text-[var(--text-secondary)]">{t.common.loading}</p>
+          </div>
+        )}
+
+        {loadError && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center p-6 text-center bg-[var(--bg-canvas)]">
+            <p className="text-sm font-semibold text-red-500">{loadError}</p>
+            <button
+              type="button"
+              onClick={closeBookReader}
+              className="mt-4 min-h-[44px] rounded-xl bg-[var(--accent-emerald)] px-4 text-sm font-medium text-white"
+            >
+              {t.reader.backToLibrary}
+            </button>
+          </div>
+        )}
+
+        <div className="mx-auto h-full w-full max-w-4xl">
+          <div ref={viewerRef} className="h-full w-full" />
+        </div>
+
+        {/* Left / Right Page Turn Buttons (Paginated Mode) */}
+        {settings.reader.flow === 'paginated' && !loading && !loadError && (
+          <>
+            <button
+              type="button"
+              onClick={() => void renditionRef.current?.prev()}
+              aria-label="Previous page"
+              className="absolute left-2 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[44px] flex items-center justify-center rounded-full bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] text-[var(--text-primary)] opacity-70 hover:opacity-100 shadow-sm backdrop-blur-sm"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void renditionRef.current?.next()}
+              aria-label="Next page"
+              className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[44px] flex items-center justify-center rounded-full bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] text-[var(--text-primary)] opacity-70 hover:opacity-100 shadow-sm backdrop-blur-sm"
+            >
+              <ChevronRight className="h-5 w-5" />
+            </button>
+          </>
+        )}
+
+        {/* Text Selection Floating Action Bar */}
+        {selectionState && (
+          <div className="fixed bottom-20 left-1/2 z-50 w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-xl">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--text-muted)]">
+                {t.reader.selectionTitle}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectionState(null)}
+                aria-label={t.common.close}
+                className="p-1 rounded-lg hover:bg-[var(--bg-surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs text-[var(--text-secondary)] line-clamp-2 italic">
+              &ldquo;{selectionState.text}&rdquo;
+            </p>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {(['emerald', 'gold', 'sky', 'rose'] as HighlightColor[]).map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  onClick={() => void handleCreateHighlight(color)}
+                  aria-label={`Highlight ${color}`}
+                  className="h-9 w-9 rounded-xl border border-black/10 flex items-center justify-center"
+                  style={{backgroundColor: HIGHLIGHT_FILLS[color]}}
+                >
+                  <Highlighter className="h-4 w-4 text-white" />
+                </button>
+              ))}
+
+              <button
+                type="button"
+                onClick={() => setShowNoteBox((v) => !v)}
+                className="min-h-[36px] rounded-xl border border-[var(--border-subtle)] px-3 text-xs font-medium hover:bg-[var(--bg-surface-muted)]"
+              >
+                {t.reader.addNote}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleSpeakSelection()}
+                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-emerald)] px-3 text-xs font-medium text-white"
+              >
+                <Volume2 className="h-3.5 w-3.5" />
+                <span>{t.reader.speakSelection}</span>
+              </button>
+            </div>
+
+            {showNoteBox && (
+              <div className="mt-3 space-y-2">
+                <textarea
+                  rows={2}
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
+                  placeholder={t.reader.notePlaceholder}
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent-emerald)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleCreateHighlight('gold')}
+                  className="w-full min-h-[38px] rounded-xl bg-[var(--accent-emerald)] text-xs font-medium text-white"
+                >
+                  {t.common.save}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Side Drawers (TOC / Search / Appearance) */}
+        {panel !== 'none' && (
+          <div className="fixed inset-y-0 right-0 z-50 w-full max-w-sm border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl flex flex-col">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
+              <h2 className="font-display text-base font-semibold">
+                {panel === 'toc'
+                  ? t.reader.toc
+                  : panel === 'search'
+                    ? t.reader.searchBook
+                    : t.reader.appearance}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPanel('none')}
+                aria-label={t.common.close}
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-[var(--bg-surface-muted)]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4">
+              {panel === 'toc' && (
+                <div className="space-y-1">
+                  {toc.length === 0 ? (
+                    <p className="text-sm text-[var(--text-muted)]">{t.common.none}</p>
+                  ) : (
+                    toc.map((item, idx) => (
+                      <button
+                        key={`${item.id}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          void renditionRef.current?.display(item.href);
+                          setPanel('none');
+                        }}
+                        style={{paddingLeft: `${12 + item.depth * 14}px`}}
+                        className="w-full min-h-[44px] rounded-xl py-2 pr-3 text-left text-sm hover:bg-[var(--bg-surface-muted)] transition-colors"
+                      >
+                        {item.label}
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {panel === 'search' && (
+                <div>
+                  <form onSubmit={(e) => void handleSearchInBook(e)} className="flex gap-2">
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={t.reader.searchBookPlaceholder}
+                      className="flex-1 min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-emerald)]"
+                    />
+                    <button
+                      type="submit"
+                      className="min-h-[44px] rounded-xl bg-[var(--accent-emerald)] px-4 text-sm font-medium text-white"
+                    >
+                      {t.common.search}
+                    </button>
+                  </form>
+
+                  <div className="mt-4 space-y-2">
+                    {searching && (
+                      <p className="text-xs text-[var(--text-muted)]">{t.reader.searching}</p>
+                    )}
+                    {!searching && searchHits.length === 0 && searchQuery.trim() !== '' && (
+                      <p className="text-xs text-[var(--text-muted)]">{t.reader.noSearchResults}</p>
+                    )}
+                    {searchHits.map((hit, idx) => (
+                      <button
+                        key={`${hit.cfi}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          void renditionRef.current?.display(hit.cfi);
+                          setPanel('none');
+                        }}
+                        className="w-full rounded-xl border border-[var(--border-subtle)] p-3 text-left hover:bg-[var(--bg-surface-muted)]"
+                      >
+                        <p className="text-[11px] font-medium text-[var(--accent-emerald)]">
+                          {hit.chapterTitle}
+                        </p>
+                        <p className="mt-1 text-xs text-[var(--text-secondary)] line-clamp-3">
+                          {hit.excerpt}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {panel === 'appearance' && (
+                <div className="space-y-5">
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-muted)] mb-1.5">
+                      {t.reader.fontFamily}
+                    </label>
+                    <select
+                      value={settings.reader.fontFamily}
+                      onChange={(e) =>
+                        void updateSettings((prev) => ({
+                          ...prev,
+                          reader: {...prev.reader, fontFamily: e.target.value},
+                        }))
+                      }
+                      className="w-full min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-sm"
+                    >
+                      {BUILTIN_FONTS.map((f) => (
+                        <option key={f.id} value={f.css}>
+                          {f.label}
+                        </option>
+                      ))}
+                      {customFonts.map((cf) => (
+                        <option key={cf.id} value={`'${cf.name}', 'Noto Sans Myanmar', sans-serif`}>
+                          {cf.name} (Custom)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-xs font-medium mb-1">
+                      <span>{t.reader.fontSize}</span>
+                      <span className="font-mono-num">{settings.reader.fontSize}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={14}
+                      max={32}
+                      step={1}
+                      value={settings.reader.fontSize}
+                      onChange={(e) =>
+                        void updateSettings((prev) => ({
+                          ...prev,
+                          reader: {...prev.reader, fontSize: Number(e.target.value)},
+                        }))
+                      }
+                      className="w-full accent-[var(--accent-emerald)]"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-xs font-medium mb-1">
+                      <span>{t.reader.fontWeight}</span>
+                      <span className="font-mono-num">{settings.reader.fontWeight}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={300}
+                      max={700}
+                      step={100}
+                      value={settings.reader.fontWeight}
+                      onChange={(e) =>
+                        void updateSettings((prev) => ({
+                          ...prev,
+                          reader: {...prev.reader, fontWeight: Number(e.target.value)},
+                        }))
+                      }
+                      className="w-full accent-[var(--accent-emerald)]"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-xs font-medium mb-1">
+                      <span>{t.reader.lineHeight}</span>
+                      <span className="font-mono-num">{settings.reader.lineHeight.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.2}
+                      max={2.3}
+                      step={0.05}
+                      value={settings.reader.lineHeight}
+                      onChange={(e) =>
+                        void updateSettings((prev) => ({
+                          ...prev,
+                          reader: {...prev.reader, lineHeight: Number(e.target.value)},
+                        }))
+                      }
+                      className="w-full accent-[var(--accent-emerald)]"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-xs font-medium mb-1">
+                      <span>{t.reader.margins}</span>
+                      <span className="font-mono-num">{settings.reader.marginHorizontal}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={80}
+                      step={2}
+                      value={settings.reader.marginHorizontal}
+                      onChange={(e) =>
+                        void updateSettings((prev) => ({
+                          ...prev,
+                          reader: {...prev.reader, marginHorizontal: Number(e.target.value)},
+                        }))
+                      }
+                      className="w-full accent-[var(--accent-emerald)]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <span className="block text-xs font-medium text-[var(--text-muted)] mb-1.5">
+                        {t.reader.alignment}
+                      </span>
+                      <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--bg-surface-muted)] p-1">
+                        {(['left', 'justify'] as const).map((align) => (
+                          <button
+                            key={align}
+                            type="button"
+                            onClick={() =>
+                              void updateSettings((prev) => ({
+                                ...prev,
+                                reader: {...prev.reader, textAlign: align},
+                              }))
+                            }
+                            className={`min-h-[36px] rounded-lg text-xs font-medium ${
+                              settings.reader.textAlign === align
+                                ? 'bg-[var(--bg-surface)] shadow-sm'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {align === 'left' ? t.reader.alignLeft : t.reader.alignJustify}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-xs font-medium text-[var(--text-muted)] mb-1.5">
+                        {t.reader.flowMode}
+                      </span>
+                      <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--bg-surface-muted)] p-1">
+                        {(['paginated', 'scrolled'] as const).map((flow) => (
+                          <button
+                            key={flow}
+                            type="button"
+                            onClick={() =>
+                              void updateSettings((prev) => ({
+                                ...prev,
+                                reader: {...prev.reader, flow},
+                              }))
+                            }
+                            className={`min-h-[36px] rounded-lg text-xs font-medium ${
+                              settings.reader.flow === flow
+                                ? 'bg-[var(--bg-surface)] shadow-sm'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {flow === 'paginated' ? t.reader.paginated : t.reader.scrolled}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
+                      {t.reader.pageColors}
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {PAGE_PALETTES.map((pal) => (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          onClick={() =>
+                            void updateSettings((prev) => ({
+                              ...prev,
+                              reader: {
+                                ...prev.reader,
+                                useThemeColors: false,
+                                backgroundColor: pal.bg,
+                                foregroundColor: pal.fg,
+                              },
+                            }))
+                          }
+                          className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] px-3 text-xs font-medium flex items-center gap-2"
+                          style={{backgroundColor: pal.bg, color: pal.fg}}
+                        >
+                          <span className="h-3 w-3 rounded-full border border-current" />
+                          <span>{pal.label}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-3">
+                      <label className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] px-3 py-2 text-xs">
+                        <span>{t.reader.foreground}</span>
+                        <input
+                          type="color"
+                          value={settings.reader.foregroundColor}
+                          onChange={(e) =>
+                            void updateSettings((prev) => ({
+                              ...prev,
+                              reader: {
+                                ...prev.reader,
+                                useThemeColors: false,
+                                foregroundColor: e.target.value,
+                              },
+                            }))
+                          }
+                        />
+                      </label>
+                      <label className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] px-3 py-2 text-xs">
+                        <span>{t.reader.background}</span>
+                        <input
+                          type="color"
+                          value={settings.reader.backgroundColor}
+                          onChange={(e) =>
+                            void updateSettings((prev) => ({
+                              ...prev,
+                              reader: {
+                                ...prev.reader,
+                                useThemeColors: false,
+                                backgroundColor: e.target.value,
+                              },
+                            }))
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Reader Footer (Chapter Navigation + Progress) */}
+      <footer
+        className={`border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 pb-safe ${
+          track ? 'mb-[62px]' : ''
+        }`}
+      >
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={() => void jumpChapter(-1)}
+            className="min-h-[40px] inline-flex items-center gap-1 rounded-xl px-2.5 text-xs font-medium hover:bg-[var(--bg-surface-muted)]"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            <span>{t.reader.prevChapter}</span>
+          </button>
+
+          <div className="flex-1 flex items-center gap-3">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--bg-surface-muted)]">
+              <div
+                className="h-full bg-[var(--accent-emerald)] transition-all"
+                style={{width: `${progressPct}%`}}
+              />
+            </div>
+            <span className="font-mono-num text-xs text-[var(--text-muted)] shrink-0">
+              {progressPct}%
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void jumpChapter(1)}
+            className="min-h-[40px] inline-flex items-center gap-1 rounded-xl px-2.5 text-xs font-medium hover:bg-[var(--bg-surface-muted)]"
+          >
+            <span>{t.reader.nextChapter}</span>
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      </footer>
+
+      <PersistentPlayer insideReader />
+    </div>
+  );
+};

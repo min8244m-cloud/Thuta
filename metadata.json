@@ -1,0 +1,6 @@
+{
+  "name": "THUTA'S LIBRARY",
+  "description": "Offline-first EPUB ebook reader and Myanmar/English audiobook studio powered by EPUB.js, IndexedDB, and Nara Voice Engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
