@@ -167,24 +167,51 @@ export const EpubReaderView: React.FC = () => {
       const {bg, fg} = getEffectiveColors();
       const customCss = getCustomFontCssRules(customFonts);
 
+      // Burmese stacked glyphs need generous line-height, and the page
+      // margin must never be so small that text touches/clips at the edge.
+      const marginH = Math.max(22, settings.reader.marginHorizontal);
+      const lineH = Math.max(1.95, settings.reader.lineHeight);
       rendition.themes.default({
-        'html, body': {
+        '*': {
+          'box-sizing': 'border-box !important',
+          'max-width': '100% !important',
+        },
+        html: {
+          background: `${bg} !important`,
+          margin: '0 !important',
+          padding: '0 !important',
+          'overflow-x': 'hidden !important',
+        },
+        body: {
           background: `${bg} !important`,
           color: `${fg} !important`,
           'font-family': `${settings.reader.fontFamily} !important`,
           'font-size': `${settings.reader.fontSize}px !important`,
           'font-weight': `${settings.reader.fontWeight} !important`,
-          'line-height': `${settings.reader.lineHeight} !important`,
+          'line-height': `${lineH} !important`,
           'text-align': `${settings.reader.textAlign} !important`,
-          'padding-left': `${settings.reader.marginHorizontal}px !important`,
-          'padding-right': `${settings.reader.marginHorizontal}px !important`,
-          'padding-top': '18px !important',
-          'padding-bottom': '24px !important',
+          margin: '0 !important',
+          width: '100% !important',
+          'max-width': '100% !important',
+          'overflow-x': 'hidden !important',
+          'overflow-wrap': 'break-word !important',
+          'word-break': 'break-word !important',
+          'padding-left': `${marginH}px !important`,
+          'padding-right': `${marginH}px !important`,
+          'padding-top': '20px !important',
+          'padding-bottom': '96px !important',
         },
         'p, div, span, li, blockquote': {
           color: `${fg} !important`,
           'font-family': `${settings.reader.fontFamily} !important`,
-          'line-height': `${settings.reader.lineHeight} !important`,
+          'line-height': `${lineH} !important`,
+          'max-width': '100% !important',
+          'overflow-wrap': 'break-word !important',
+          'word-break': 'break-word !important',
+        },
+        'img, svg, table, pre': {
+          'max-width': '100% !important',
+          height: 'auto !important',
         },
         'h1, h2, h3, h4': {
           color: `${fg} !important`,
@@ -1054,8 +1081,8 @@ export const EpubReaderView: React.FC = () => {
                     </div>
                     <input
                       type="range"
-                      min={1.2}
-                      max={2.3}
+                      min={1.6}
+                      max={2.4}
                       step={0.05}
                       value={settings.reader.lineHeight}
                       onChange={(e) =>
@@ -1075,7 +1102,7 @@ export const EpubReaderView: React.FC = () => {
                     </div>
                     <input
                       type="range"
-                      min={10}
+                      min={22}
                       max={80}
                       step={2}
                       value={settings.reader.marginHorizontal}
@@ -1221,7 +1248,7 @@ export const EpubReaderView: React.FC = () => {
       {/* Reader Footer (Chapter Navigation + Progress) */}
       <footer
         className={`border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 pb-safe ${
-          track ? 'mb-[62px]' : ''
+          track ? 'mb-[calc(72px+env(safe-area-inset-bottom))]' : ''
         }`}
       >
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">

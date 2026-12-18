@@ -171,7 +171,7 @@ const MainShell: React.FC<{
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Mobile Top Header */}
-        <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-4 h-14 pt-safe">
+        <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-4 min-h-14 py-1.5 pt-safe">
           <div className="flex items-center gap-2 min-w-0">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B533C] text-[#D8B254] shrink-0">
               <BookOpen className="h-4 w-4" aria-hidden="true" />
