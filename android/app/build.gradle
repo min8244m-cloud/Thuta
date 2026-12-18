@@ -1,6 +1,22 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
+// Stable signing key for Thuta Reader (personal sideload app).
+// The PKCS12 keystore is stored base64-encoded as text (thuta-signing.p12.b64)
+// so it can live in the repo; it is decoded here at configuration time.
+// This makes every CI build use the SAME signature, so new APKs install
+// over old ones. Previously each GitHub Actions run generated a fresh
+// debug keystore, and Android silently refused updates.
+// NOTE: keystore + password are in the repo. Anyone with repo access could
+// sign an APK as this app. For stronger protection, move both to GitHub
+// Actions Secrets (ANDROID_KEYSTORE_* env vars below take precedence).
+def thutaKeystoreFile = new File(buildDir, 'thuta-signing.p12')
+def thutaKeystoreB64 = file('thuta-signing.p12.b64')
+if (thutaKeystoreB64.exists()) {
+    thutaKeystoreFile.parentFile.mkdirs()
+    thutaKeystoreFile.bytes = thutaKeystoreB64.text.replaceAll('\\s', '').decodeBase64()
+}
+
 android {
     namespace "com.thuta.library"
     compileSdk rootProject.ext.compileSdkVersion
@@ -9,8 +25,8 @@ android {
         applicationId "com.thuta.reader"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0.0"
+        versionCode 11
+        versionName "1.0.11"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
@@ -31,24 +47,30 @@ android {
     }
 
     signingConfigs {
-        release {
-            def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-            if (keystorePath) {
-                storeFile file(keystorePath)
+        thuta {
+            if (System.getenv("ANDROID_KEYSTORE_PATH")) {
+                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
                 storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
                 keyAlias System.getenv("ANDROID_KEY_ALIAS")
                 keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            } else {
+                storeFile thutaKeystoreFile
+                storePassword '1cb9b70e040d81aaee09c45b4117e43c038611d41372cd28'
+                keyAlias 'thuta'
+                keyPassword '1cb9b70e040d81aaee09c45b4117e43c038611d41372cd28'
             }
+            storeType 'PKCS12'
         }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.thuta
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-            if (System.getenv("ANDROID_KEYSTORE_PATH")) {
-                signingConfig signingConfigs.release
-            }
+            signingConfig signingConfigs.thuta
         }
     }
 }
