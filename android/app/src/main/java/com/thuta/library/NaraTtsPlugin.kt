@@ -103,6 +103,7 @@ class NaraTtsPlugin : Plugin(), TextToSpeech.OnInitListener {
                     engine?.close()
                     engine = NaraEngine(
                         voiceDir = store().dir(requestedVoice),
+                        modelDir = store().modelDir(requestedVoice),
                         voiceId = requestedVoice,
                         phonemizer = rules(),
                         threads = threads,
@@ -133,6 +134,7 @@ class NaraTtsPlugin : Plugin(), TextToSpeech.OnInitListener {
                 .put("label", VoiceStore.LABELS[id] ?: id)
                 .put("installed", store().isReady(id))
                 .put("sizeBytes", store().voiceSizeBytes(id))
+                .put("light", store().isLight(id))
             arr.put(item)
         }
         call.resolve(JSObject().put("voices", arr))
@@ -247,6 +249,7 @@ class NaraTtsPlugin : Plugin(), TextToSpeech.OnInitListener {
                     engine?.close()
                     engine = NaraEngine(
                         voiceDir = store().dir(voiceId),
+                        modelDir = store().modelDir(voiceId),
                         voiceId = voiceId,
                         phonemizer = rules(),
                         threads = 4,

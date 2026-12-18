@@ -14,8 +14,19 @@ class VoiceStore(
 ) {
     fun dir(voice: String): File = File(root, voice)
 
+    fun isLight(voice: String): Boolean = voice in LIGHT_VOICES
+
+    /** Directory holding encoder/decoder for [voice]: light voices share Shoon's engine. */
+    fun modelDir(voice: String): File = if (isLight(voice)) dir(BASE_VOICE) else dir(voice)
+
     fun isReady(voice: String): Boolean =
-        FILES.all { File(dir(voice), it).isFile && File(dir(voice), it).length() > 0 }
+        if (isLight(voice)) {
+            File(dir(BASE_VOICE), "encoder.onnx").length() > 0 &&
+                File(dir(BASE_VOICE), "decoder.onnx").length() > 0 &&
+                File(dir(voice), "voice.json").length() > 0
+        } else {
+            FILES.all { File(dir(voice), it).isFile && File(dir(voice), it).length() > 0 }
+        }
 
     fun installed(): List<String> = VOICES.filter { isReady(it) }
 
@@ -25,17 +36,21 @@ class VoiceStore(
     }
 
     fun voiceSizeBytes(voice: String): Long =
-        EXPECTED_SIZES[voice] ?: (78_268_090L + 111_686_677L + 46_000L)
+        if (isLight(voice)) LIGHT_SIZES[voice] ?: 46_000L
+        else EXPECTED_SIZES[voice] ?: (78_268_090L + 111_686_677L + 46_000L)
 
     fun ensure(
         voice: String,
         onProgress: (file: String, done: Long, total: Long, stage: String) -> Unit = { _, _, _, _ -> },
     ) {
         require(voice in VOICES) { "unknown voice '$voice'" }
+        if (isLight(voice) && !isReady(BASE_VOICE)) {
+            throw IOException("Download the Shoon voice pack first — $voice is a light voice that runs on the Shoon engine.")
+        }
         val folder = dir(voice)
         folder.mkdirs()
 
-        for (name in FILES) {
+        for (name in if (isLight(voice)) listOf("voice.json") else FILES) {
             val target = File(folder, name)
             val expectedSha = EXPECTED_SHA256["$voice/$name"]
                 ?: throw IOException("Missing expected SHA-256 checksum for $voice/$name")
@@ -143,6 +158,10 @@ class VoiceStore(
             "htet-myat" to "Htet Myat",
         )
         val FILES = listOf("encoder.onnx", "decoder.onnx", "voice.json")
+        /** Light voices download only voice.json (46 KB) and run on Shoon's encoder/decoder. */
+        const val BASE_VOICE = "shoon"
+        val LIGHT_VOICES = setOf("thazin", "htet-myat")
+        val LIGHT_SIZES = mapOf("thazin" to 46_149L, "htet-myat" to 46_300L)
 
         val EXPECTED_SIZES = mapOf(
             "shoon" to (78_268_090L + 111_686_677L + 40_669L),

@@ -13,6 +13,8 @@ import kotlin.math.roundToLong
 /** ONNX speech engine for one Nara Mini v1 voice pack. */
 class NaraEngine(
     val voiceDir: File,
+    /** Encoder/decoder location; light voices pass Shoon's dir while voice.json stays in [voiceDir]. */
+    val modelDir: File = voiceDir,
     val voiceId: String,
     val phonemizer: Phonemizer,
     threads: Int = 4,
@@ -36,8 +38,8 @@ class NaraEngine(
             setInterOpNumThreads(1)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
-        encoder = env.createSession(File(voiceDir, "encoder.onnx").absolutePath, options)
-        decoder = env.createSession(File(voiceDir, "decoder.onnx").absolutePath, options)
+        encoder = env.createSession(File(modelDir, "encoder.onnx").absolutePath, options)
+        decoder = env.createSession(File(modelDir, "decoder.onnx").absolutePath, options)
     }
 
     fun phonemes(text: String): String = phonemizer.phonemes(text, normalizeNumbers)

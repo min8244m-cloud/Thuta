@@ -142,6 +142,9 @@ export interface NaraVoiceModelInfo {
   repoUrl: string;
   sampleAudioUrl: string;
   files: NaraVoiceFileMeta[];
+  /** 'full' = own 181 MB pack; 'light' = voice.json only, runs on the Shoon engine. */
+  kind?: 'full' | 'light';
+  requiresVoiceId?: string;
 }
 
 export interface NaraDownloadProgress {

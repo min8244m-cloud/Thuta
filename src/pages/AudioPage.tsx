@@ -132,6 +132,8 @@ export const AudioPage: React.FC = () => {
                 {NARA_VOICE_CATALOG.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.label}
+                    {v.kind === 'light' ? ' (Light · 46 KB)' : ''}
+                    {installedNaraVoices.includes(v.id) ? ' ✓' : ''}
                   </option>
                 ))}
               </select>
@@ -286,6 +288,9 @@ export const AudioPage: React.FC = () => {
             const pct =
               prog && prog.total > 0 ? Math.min(100, Math.round((prog.done / prog.total) * 100)) : 0;
             const isSamplePlaying = playingSampleId === voice.id;
+            const isLight = voice.kind === 'light';
+            const needsShoon = isLight && !installedNaraVoices.includes('shoon');
+            const isSelected = settings.tts.naraVoiceId === voice.id;
 
             return (
               <article
@@ -301,7 +306,13 @@ export const AudioPage: React.FC = () => {
                       <p className="mt-1 text-xs text-[var(--text-muted)] font-mono-num">
                         {voice.version} · {formatBytes(voice.totalBytes)} · {voice.sampleRate} Hz ·{' '}
                         {voice.license}
+                        {isLight ? ' · Light voice — Shoon engine' : ' · Full pack'}
                       </p>
+                      {needsShoon && (
+                        <p className="mt-1 text-xs font-medium text-amber-500">
+                          Shoon pack ကို အရင် download လုပ်ပါ — ဒီအသံက Shoon engine နဲ့ အလုပ်လုပ်ပါတယ် (46 KB ပဲ)။
+                        </p>
+                      )}
                     </div>
                     {installed ? (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-emerald)]">
@@ -374,6 +385,21 @@ export const AudioPage: React.FC = () => {
 
                   {isAndroid ? (
                     installed ? (
+                      <>
+                      <button
+                        type="button"
+                        disabled={isSelected}
+                        onClick={() =>
+                          void updateSettings((prev) => ({
+                            ...prev,
+                            tts: {...prev.tts, naraVoiceId: voice.id},
+                          }))
+                        }
+                        className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-emerald)] px-4 text-xs font-medium text-white disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>{isSelected ? 'Selected ✓' : 'Use this voice'}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => void deleteNaraVoice(voice.id)}
@@ -382,15 +408,22 @@ export const AudioPage: React.FC = () => {
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>{t.audio.deleteVoice}</span>
                       </button>
+                      </>
                     ) : (
                       <button
                         type="button"
-                        disabled={isDownloading}
+                        disabled={isDownloading || needsShoon}
                         onClick={() => void downloadNaraVoice(voice.id)}
                         className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-emerald)] px-4 text-xs font-medium text-white hover:bg-[var(--accent-emerald-hover)] disabled:opacity-60"
                       >
                         <Download className="h-3.5 w-3.5" />
-                        <span>{t.audio.downloadVoice}</span>
+                        <span>
+                          {needsShoon
+                            ? 'Download Shoon first'
+                            : isLight
+                              ? 'Download Light Voice (46 KB)'
+                              : t.audio.downloadVoice}
+                        </span>
                       </button>
                     )
                   ) : (
@@ -400,7 +433,7 @@ export const AudioPage: React.FC = () => {
                       className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--bg-surface-muted)] px-3.5 text-xs font-medium text-[var(--text-secondary)]"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      <span>Android APK Only (181 MB)</span>
+                      <span>Android APK Only ({isLight ? '46 KB' : '181 MB'})</span>
                     </button>
                   )}
                 </div>

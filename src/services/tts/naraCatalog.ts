@@ -38,6 +38,18 @@ function buildFiles(
   ];
 }
 
+function buildLightFiles(voiceId: string, voiceJsonSize: number, voiceJsonSha: string) {
+  return [
+    {
+      name: 'voice.json' as const,
+      sizeBytes: voiceJsonSize,
+      sha256: voiceJsonSha,
+      url: `${PRIMARY_BASE}/${voiceId}/voice.json`,
+      fallbackUrl: `${FALLBACK_BASE}/${voiceId}/voice.json`,
+    },
+  ];
+}
+
 export const NARA_VOICE_CATALOG: NaraVoiceModelInfo[] = [
   {
     id: 'shoon',
@@ -68,22 +80,16 @@ export const NARA_VOICE_CATALOG: NaraVoiceModelInfo[] = [
     myanmarLabel: 'သဇင် (အမျိုးသမီးအသံ)',
     gender: 'female',
     languages: ['my', 'en'],
-    description: 'Expressive editorial Burmese & English female voice.',
+    description: 'Expressive editorial Burmese & English female voice. Light voice (46 KB) — runs on the Shoon engine, download Shoon first.',
     version: 'nara-mini-v1',
-    totalBytes: 78268090 + 111686677 + 46149,
+    totalBytes: 46149,
+    kind: 'light',
+    requiresVoiceId: 'shoon',
     sampleRate: 24000,
     license: 'Apache-2.0',
     repoUrl: 'https://huggingface.co/amkyawdev/nara-mini-v1-voices',
     sampleAudioUrl: `${SAMPLE_BASE}/thazin.wav`,
-    files: buildFiles(
-      'thazin',
-      78268090,
-      '61f4e9c34624540d8e9ab8163f741b785bc2f17f7db8a98694aa87720d1fa7cd',
-      111686677,
-      '2fea887904a2e7098757e4a1a111b6c59ceae8f1ce76f78f8600cb0e66e58824',
-      46149,
-      '56aabb3af53b530e522155ea78edca6547f3eed35da47ff39522d18c4b3a83be',
-    ),
+    files: buildLightFiles('thazin', 46149, '56aabb3af53b530e522155ea78edca6547f3eed35da47ff39522d18c4b3a83be'),
   },
   {
     id: 'ko-banyar',
@@ -114,22 +120,16 @@ export const NARA_VOICE_CATALOG: NaraVoiceModelInfo[] = [
     myanmarLabel: 'ထက်မြတ် (အမျိုးသားအသံ)',
     gender: 'male',
     languages: ['my', 'en'],
-    description: 'Crisp, articulate Burmese & English male narrator voice.',
+    description: 'Crisp, articulate Burmese & English male narrator voice. Light voice (46 KB) — runs on the Shoon engine, download Shoon first.',
     version: 'nara-mini-v1',
-    totalBytes: 78268090 + 111686677 + 46300,
+    totalBytes: 46300,
+    kind: 'light',
+    requiresVoiceId: 'shoon',
     sampleRate: 24000,
     license: 'Apache-2.0',
     repoUrl: 'https://huggingface.co/amkyawdev/nara-mini-v1-voices',
     sampleAudioUrl: `${SAMPLE_BASE}/htet-myat.wav`,
-    files: buildFiles(
-      'htet-myat',
-      78268090,
-      'c9ddd2726904c91a56f3dc9bb43bbf3e75a6f472a820e4e61db4e25af617b5bd',
-      111686677,
-      '408df3eb84f516d27a2a09d416572ca58712412148c5fd2fd403df225c727f48',
-      46300,
-      '4f9d724b894d9ad17f055361b465addf4a2b6f20c0b63ae9592a6665015c5c2f',
-    ),
+    files: buildLightFiles('htet-myat', 46300, '4f9d724b894d9ad17f055361b465addf4a2b6f20c0b63ae9592a6665015c5c2f'),
   },
 ];
 
