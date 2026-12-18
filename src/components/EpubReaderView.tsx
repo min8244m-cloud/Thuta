@@ -3,8 +3,6 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowLeft,
   Bookmark,
-  ChevronLeft,
-  ChevronRight,
   Headphones,
   Highlighter,
   List,
@@ -117,6 +115,9 @@ export const EpubReaderView: React.FC = () => {
   const [progressPct, setProgressPct] = useState(0);
   const [currentCfi, setCurrentCfi] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showChrome, setShowChrome] = useState(true);
+  const [pageAnim, setPageAnim] = useState<'next' | 'prev' | null>(null);
+  const tapActionRef = useRef<(ratio: number) => void>(() => {});
 
   const [panel, setPanel] = useState<'none' | 'toc' | 'search' | 'appearance'>('none');
   const [searchQuery, setSearchQuery] = useState('');
@@ -171,6 +172,12 @@ export const EpubReaderView: React.FC = () => {
       // margin must never be so small that text touches/clips at the edge.
       const marginH = Math.max(22, settings.reader.marginHorizontal);
       const lineH = Math.max(1.95, settings.reader.lineHeight);
+      // Paginated (CSS columns): horizontal padding on body pushes the
+      // column past the right edge and clips text. Margins are applied
+      // on the viewer container instead, so the iframe is narrower and
+      // every column fits fully. Scrolled flow keeps body padding.
+      const paginated = settings.reader.flow === 'paginated';
+      const padH = paginated ? 0 : marginH;
       rendition.themes.default({
         '*': {
           'box-sizing': 'border-box !important',
@@ -189,22 +196,26 @@ export const EpubReaderView: React.FC = () => {
           'font-size': `${settings.reader.fontSize}px !important`,
           'font-weight': `${settings.reader.fontWeight} !important`,
           'line-height': `${lineH} !important`,
-          'text-align': `${settings.reader.textAlign} !important`,
+          'text-align': 'left !important',
+          'word-spacing': 'normal !important',
+          'letter-spacing': 'normal !important',
           margin: '0 !important',
           width: '100% !important',
           'max-width': '100% !important',
           'overflow-x': 'hidden !important',
           'overflow-wrap': 'break-word !important',
           'word-break': 'break-word !important',
-          'padding-left': `${marginH}px !important`,
-          'padding-right': `${marginH}px !important`,
-          'padding-top': '20px !important',
-          'padding-bottom': '96px !important',
+          'padding-left': `${padH}px !important`,
+          'padding-right': `${padH}px !important`,
+          'padding-top': '16px !important',
+          'padding-bottom': '16px !important',
         },
         'p, div, span, li, blockquote': {
           color: `${fg} !important`,
           'font-family': `${settings.reader.fontFamily} !important`,
           'line-height': `${lineH} !important`,
+          'text-align': 'left !important',
+          'word-spacing': 'normal !important',
           'max-width': '100% !important',
           'overflow-wrap': 'break-word !important',
           'word-break': 'break-word !important',
@@ -358,6 +369,26 @@ export const EpubReaderView: React.FC = () => {
           styleEl.id = 'thuta-reader-custom-fonts';
           styleEl.textContent = getCustomFontCssRules(customFonts);
           doc.head?.appendChild(styleEl);
+          // Tap zones: left = prev page, right = next page, centre =
+          // toggle header/player. Ignore taps that select text or hit links.
+          doc.addEventListener('click', (ev: MouseEvent) => {
+            const sel = doc.getSelection?.()?.toString()?.trim();
+            if (sel) return;
+            const target = ev.target as HTMLElement | null;
+            if (target?.closest?.('a')) return;
+            const w = doc.documentElement?.clientWidth || window.innerWidth || 1;
+            tapActionRef.current(ev.clientX / w);
+          });
+          let touchX: number | null = null;
+          doc.addEventListener('touchstart', (ev: TouchEvent) => {
+            touchX = ev.touches[0]?.clientX ?? null;
+          }, {passive: true});
+          doc.addEventListener('touchend', (ev: TouchEvent) => {
+            if (touchX === null) return;
+            const dx = (ev.changedTouches[0]?.clientX ?? touchX) - touchX;
+            touchX = null;
+            if (Math.abs(dx) > 60) tapActionRef.current(dx < 0 ? 0.9 : 0.1);
+          }, {passive: true});
         });
 
         applyRenditionStyles(rendition);
@@ -452,17 +483,23 @@ export const EpubReaderView: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [activeReaderBookId, logReadingTime]);
 
+  const goPage = useCallback((dir: 1 | -1) => {
+    setPageAnim(dir > 0 ? 'next' : 'prev');
+    if (dir > 0) void renditionRef.current?.next();
+    else void renditionRef.current?.prev();
+  }, []);
+
   // Keyboard navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'ArrowRight') void renditionRef.current?.next();
-      if (e.key === 'ArrowLeft') void renditionRef.current?.prev();
+      if (e.key === 'ArrowRight') goPage(1);
+      if (e.key === 'ArrowLeft') goPage(-1);
       if (e.key === 'Escape' && panel !== 'none') setPanel('none');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [panel]);
+  }, [panel, goPage]);
 
   const extractVisibleChapterSegments = useCallback((): SpeechSegment[] => {
     const rendition = renditionRef.current as unknown as {
@@ -682,20 +719,22 @@ export const EpubReaderView: React.FC = () => {
     }
   };
 
-  const jumpChapter = async (dir: -1 | 1) => {
-    const book = epubBookRef.current;
-    const rendition = renditionRef.current;
-    if (!book || !rendition) return;
-    const spine = book.spine as unknown as {
-      spineItems?: Array<{href: string}>;
-    };
-    const items = spine?.spineItems || [];
-    const curIdx = items.findIndex((i) => currentChapterRef.current.href.includes(i.href));
-    const targetIdx = curIdx >= 0 ? curIdx + dir : dir > 0 ? 1 : 0;
-    if (targetIdx >= 0 && targetIdx < items.length) {
-      await rendition.display(items[targetIdx].href);
+  tapActionRef.current = (ratio: number) => {
+    if (settings.reader.flow !== 'paginated') {
+      setShowChrome((v) => !v);
+      return;
     }
+    if (ratio < 0.3) goPage(-1);
+    else if (ratio > 0.7) goPage(1);
+    else setShowChrome((v) => !v);
   };
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      try { renditionRef.current?.resize(); } catch { /* ignore */ }
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [showChrome, isFullscreen]);
 
   if (!activeReaderBookId || !bookRecord) return null;
   const {bg} = getEffectiveColors();
@@ -706,7 +745,7 @@ export const EpubReaderView: React.FC = () => {
       className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     >
       {/* Reader Header */}
-      {!isFullscreen && (<header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 sm:px-4 pt-safe">
+      {!isFullscreen && showChrome && (<header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 sm:px-4 pt-safe">
         <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
@@ -790,9 +829,9 @@ export const EpubReaderView: React.FC = () => {
             type="button"
             onClick={() => void toggleFullscreen()}
             aria-label={isFullscreen ? t.reader.exitFullscreen : t.reader.fullscreen}
-            className="hidden sm:flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl hover:bg-[var(--bg-surface-muted)]"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]"
           >
-            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            {isFullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
           </button>
         </div>
       </header>)}
@@ -819,31 +858,15 @@ export const EpubReaderView: React.FC = () => {
           </div>
         )}
 
-        <div className="mx-auto h-full w-full max-w-4xl">
+        <div
+          className={`mx-auto h-full w-full max-w-4xl ${pageAnim === 'next' ? 'thuta-page-next' : pageAnim === 'prev' ? 'thuta-page-prev' : ''}`}
+          onAnimationEnd={() => setPageAnim(null)}
+          style={settings.reader.flow === 'paginated'
+            ? {paddingLeft: Math.max(22, settings.reader.marginHorizontal), paddingRight: Math.max(22, settings.reader.marginHorizontal), boxSizing: 'border-box'}
+            : undefined}
+        >
           <div ref={viewerRef} className="h-full w-full" />
         </div>
-
-        {/* Left / Right Page Turn Buttons (Paginated Mode) */}
-        {settings.reader.flow === 'paginated' && !loading && !loadError && (
-          <>
-            <button
-              type="button"
-              onClick={() => void renditionRef.current?.prev()}
-              aria-label="Previous page"
-              className="absolute left-2 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[44px] flex items-center justify-center rounded-full bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] text-[var(--text-primary)] opacity-70 hover:opacity-100 shadow-sm backdrop-blur-sm"
-            >
-              <ChevronLeft className="h-5 w-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void renditionRef.current?.next()}
-              aria-label="Next page"
-              className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[44px] flex items-center justify-center rounded-full bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] text-[var(--text-primary)] opacity-70 hover:opacity-100 shadow-sm backdrop-blur-sm"
-            >
-              <ChevronRight className="h-5 w-5" />
-            </button>
-          </>
-        )}
 
         {/* Text Selection Floating Action Bar */}
         {selectionState && (
@@ -1252,46 +1275,7 @@ export const EpubReaderView: React.FC = () => {
         )}
       </div>
 
-      {/* Reader Footer */}
-      {!isFullscreen && (<footer
-        className={`border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 pb-safe ${
-          track ? 'mb-[calc(72px+env(safe-area-inset-bottom))]' : ''
-        }`}
-      >
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={() => void jumpChapter(-1)}
-            className="min-h-[40px] inline-flex items-center gap-1 rounded-xl px-2.5 text-xs font-medium hover:bg-[var(--bg-surface-muted)]"
-          >
-            <ChevronLeft className="h-4 w-4" />
-            <span>{t.reader.prevChapter}</span>
-          </button>
-
-          <div className="flex-1 flex items-center gap-3">
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--bg-surface-muted)]">
-              <div
-                className="h-full bg-[var(--accent-emerald)] transition-all"
-                style={{width: `${progressPct}%`}}
-              />
-            </div>
-            <span className="font-mono-num text-xs text-[var(--text-muted)] shrink-0">
-              {progressPct}%
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void jumpChapter(1)}
-            className="min-h-[40px] inline-flex items-center gap-1 rounded-xl px-2.5 text-xs font-medium hover:bg-[var(--bg-surface-muted)]"
-          >
-            <span>{t.reader.nextChapter}</span>
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
-      </footer>)}
-
-      {!isFullscreen && <PersistentPlayer insideReader /> }
+      {!isFullscreen && showChrome && <PersistentPlayer insideReader /> }
     </div>
   );
 };

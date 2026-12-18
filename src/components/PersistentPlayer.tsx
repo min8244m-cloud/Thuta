@@ -40,7 +40,7 @@ export const PersistentPlayer: React.FC<{insideReader?: boolean}> = ({insideRead
     webVoices,
     installedNaraVoices,
     togglePlayPause,
-    stopNarration,
+    dismissNarration,
     nextSegment,
     prevSegment,
     sleepMode,
@@ -53,7 +53,7 @@ export const PersistentPlayer: React.FC<{insideReader?: boolean}> = ({insideRead
   const [customMinutes, setCustomMinutes] = useState('25');
   const [dragX, setDragX] = useState(0);
   const touchStartX = useRef<number | null>(null);
-  const dismissPlayer = () => { setDragX(0); void stopNarration(); };
+  const dismissPlayer = () => { setDragX(0); void dismissNarration(); };
 
   if (!track) return null;
 
@@ -67,7 +67,7 @@ export const PersistentPlayer: React.FC<{insideReader?: boolean}> = ({insideRead
       <div
         onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
         onTouchMove={(e) => { if (touchStartX.current !== null) setDragX(e.touches[0].clientX - touchStartX.current); }}
-        onTouchEnd={() => { if (Math.abs(dragX) > 80) dismissPlayer(); else setDragX(0); touchStartX.current = null; }}
+        onTouchEnd={() => { if (Math.abs(dragX) > 60) dismissPlayer(); else setDragX(0); touchStartX.current = null; }}
         style={{transform: `translateX(${dragX}px)`, opacity: Math.max(0.35, 1 - Math.abs(dragX) / 220)}}
         className={`fixed left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md touch-pan-y ${
           insideReader ? 'bottom-0 pb-safe' : 'bottom-[calc(64px+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-0 lg:left-64'
@@ -173,8 +173,7 @@ export const PersistentPlayer: React.FC<{insideReader?: boolean}> = ({insideRead
               <button
                 type="button"
                 onClick={() => {
-                  void stopNarration();
-                  setPlayerExpanded(false);
+                  void dismissNarration();
                 }}
                 aria-label={t.audio.stop}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-red-500"

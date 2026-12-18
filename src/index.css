@@ -99,3 +99,14 @@ html.amoled {
     transition-duration: 0.01ms !important;
   }
 }
+
+@keyframes thuta-page-next {
+  from { transform: translateX(48px) rotateY(-4deg); opacity: 0.25; }
+  to { transform: translateX(0) rotateY(0); opacity: 1; }
+}
+@keyframes thuta-page-prev {
+  from { transform: translateX(-48px) rotateY(4deg); opacity: 0.25; }
+  to { transform: translateX(0) rotateY(0); opacity: 1; }
+}
+.thuta-page-next { animation: thuta-page-next 280ms ease-out; transform-origin: left center; }
+.thuta-page-prev { animation: thuta-page-prev 280ms ease-out; transform-origin: right center; }

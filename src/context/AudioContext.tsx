@@ -51,6 +51,7 @@ interface AudioContextValue {
   }) => Promise<void>;
   togglePlayPause: () => Promise<void>;
   stopNarration: () => Promise<void>;
+  dismissNarration: () => Promise<void>;
   nextSegment: () => Promise<void>;
   prevSegment: () => Promise<void>;
   jumpToSegment: (index: number) => Promise<void>;
@@ -227,6 +228,17 @@ export const AudioProvider: React.FC<{children: React.ReactNode}> = ({children})
     setIsSynthesizing(false);
     await stopAllSpeech();
   }, []);
+
+  // Close the player completely: stop speech AND clear the track so the
+  // mini-player unmounts (stopNarration alone kept the track, so the
+  // player could never be dismissed).
+  const dismissNarration = useCallback(async () => {
+    await stopNarration();
+    setTrack(null);
+    setPlayerExpanded(false);
+    setCurrentIndex(0);
+    setAudioError(null);
+  }, [stopNarration]);
 
   const speakLoop = useCallback(
     async (activeTrack: ActiveAudioTrack, startIdx: number, gen: number) => {
@@ -509,6 +521,7 @@ export const AudioProvider: React.FC<{children: React.ReactNode}> = ({children})
         startNarration,
         togglePlayPause,
         stopNarration,
+        dismissNarration,
         nextSegment,
         prevSegment,
         jumpToSegment,
