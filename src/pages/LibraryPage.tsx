@@ -1,5 +1,7 @@
 import React, {useMemo, useRef, useState} from 'react';
 import {
+  Download,
+  ExternalLink,
   FolderPlus,
   Heart,
   Info,
@@ -127,6 +129,37 @@ export const LibraryPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Get Books + Import Guidance */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() =>
+              window.open('https://saroatsin.com/books?sort=views', '_blank', 'noopener')
+            }
+            className="inline-flex items-center gap-2 min-h-[48px] rounded-xl bg-[var(--accent-gold)] px-5 text-sm font-semibold text-black hover:opacity-90"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            <span>စာအုပ်များရယူရန်</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-2 min-h-[48px] rounded-xl bg-[var(--accent-emerald)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-emerald-hover)]"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>+ EPUB ထည့်သွင်းရန်</span>
+          </button>
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+          "စာအုပ်များရယူရန်" ကို နှိပ်ရင် စာအုပ်စင် website ပွင့်လာပါမယ် — sign-in ဝင်ပြီး
+          ကြိုက်တဲ့ စာအုပ်ကို ကိုယ်တိုင် download လုပ်ပါ။ ပြီးရင် "+ EPUB ထည့်သွင်းရန်" ကို
+          နှိပ်ပြီး Downloads ထဲက EPUB file ကို ရွေးထည့်လိုက်ရင် ဒီ app ထဲမှာ offline
+          ဖတ်လို့/နားထောင်လို့ ရပါမယ်။
+        </p>
+      </div>
+
       {/* Create Collection Form */}
       {showNewCol && (
         <form
@@ -161,7 +194,7 @@ export const LibraryPage: React.FC = () => {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t.library.searchPlaceholder}
-            className="w-full min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-10 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-emerald)]"
+            className="w-full min-h-[44px] rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-10 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-emerald)]"
           />
         </div>
 
@@ -183,7 +216,7 @@ export const LibraryPage: React.FC = () => {
         <button
           type="button"
           onClick={() => setFilterScope('all')}
-          className={`min-h-[40px] rounded-xl px-3.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+          className={`min-h-[40px] rounded-full px-4 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
             filterScope === 'all'
               ? 'bg-[var(--accent-emerald)] text-white'
               : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-muted)]'
@@ -195,7 +228,7 @@ export const LibraryPage: React.FC = () => {
         <button
           type="button"
           onClick={() => setFilterScope('favorites')}
-          className={`min-h-[40px] rounded-xl px-3.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+          className={`min-h-[40px] rounded-full px-4 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
             filterScope === 'favorites'
               ? 'bg-[var(--accent-emerald)] text-white'
               : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-muted)]'
@@ -207,7 +240,7 @@ export const LibraryPage: React.FC = () => {
         <button
           type="button"
           onClick={() => setFilterScope('completed')}
-          className={`min-h-[40px] rounded-xl px-3.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+          className={`min-h-[40px] rounded-full px-4 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
             filterScope === 'completed'
               ? 'bg-[var(--accent-emerald)] text-white'
               : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-muted)]'
@@ -221,7 +254,7 @@ export const LibraryPage: React.FC = () => {
             key={cat}
             type="button"
             onClick={() => setFilterScope(`cat:${cat}`)}
-            className={`min-h-[40px] rounded-xl px-3.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`min-h-[40px] rounded-full px-4 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
               filterScope === `cat:${cat}`
                 ? 'bg-[var(--accent-emerald)] text-white'
                 : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-muted)]'
@@ -290,77 +323,71 @@ export const LibraryPage: React.FC = () => {
           {t.library.emptyFilter}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-6">
           {filteredBooks.map((book) => {
             const pct = Math.round(positions[book.id]?.percentage ?? 0);
             return (
-              <article
-                key={book.id}
-                className="flex gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]"
-              >
+              <article key={book.id} className="min-w-0">
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => openBookReader(book.id)}
+                    className="block w-full text-left"
+                    aria-label={book.title}
+                  >
+                    <BookCover
+                      coverDataUrl={book.coverDataUrl}
+                      title={book.title}
+                      author={book.author}
+                      className="w-full aspect-[2/3] rounded-2xl shadow-[var(--shadow-card)] hover:opacity-95 transition-opacity"
+                    />
+                  </button>
+                  <span className="absolute right-2 top-2 rounded-md bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-black shadow">
+                    EPUB
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void toggleFavorite(book.id)}
+                    aria-label={t.common.favorites}
+                    className="absolute left-2 top-2 flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm"
+                  >
+                    <Heart
+                      className={`h-4 w-4 ${book.favorite ? 'fill-current text-[var(--accent-gold)]' : ''}`}
+                    />
+                  </button>
+                  {pct > 0 && (
+                    <div className="absolute inset-x-0 bottom-0 h-1.5 overflow-hidden rounded-b-2xl bg-black/30">
+                      <div
+                        className="h-full bg-[var(--accent-emerald)]"
+                        style={{width: `${Math.min(100, pct)}%`}}
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   onClick={() => openBookReader(book.id)}
-                  className="shrink-0 text-left"
+                  className="mt-2 block w-full text-left"
                 >
-                  <BookCover
-                    coverDataUrl={book.coverDataUrl}
-                    title={book.title}
-                    author={book.author}
-                    className="w-24 h-36 hover:opacity-95 transition-opacity"
-                  />
+                  <h3 className="font-display text-sm font-semibold leading-snug line-clamp-2">
+                    {book.title}
+                  </h3>
                 </button>
-
-                <div className="flex flex-1 flex-col justify-between min-w-0">
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => openBookReader(book.id)}
-                      className="text-left w-full"
-                    >
-                      <h3 className="font-display text-base font-semibold leading-snug line-clamp-2 hover:text-[var(--accent-emerald)]">
-                        {book.title}
-                      </h3>
-                    </button>
-                    <p className="mt-1 text-xs text-[var(--text-secondary)] truncate">
-                      {book.author}
-                    </p>
-                    <p className="mt-1 text-[11px] text-[var(--text-muted)] font-mono-num">
-                      {book.category} · {formatBytes(book.fileSize)} · {pct}%
-                    </p>
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openBookReader(book.id)}
-                      className="min-h-[40px] flex-1 rounded-xl bg-[var(--accent-emerald-soft)] px-3 text-xs font-semibold text-[var(--accent-emerald)] hover:bg-[var(--accent-emerald)] hover:text-white transition-colors"
-                    >
-                      {t.common.openReader}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void toggleFavorite(book.id)}
-                      aria-label={t.common.favorites}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-muted)]"
-                    >
-                      <Heart
-                        className={`h-4 w-4 ${
-                          book.favorite ? 'fill-current text-[var(--accent-gold)]' : ''
-                        }`}
-                      />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setSelectedBook(book)}
-                      aria-label={t.library.bookDetails}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-muted)]"
-                    >
-                      <Info className="h-4 w-4" />
-                    </button>
-                  </div>
+                <p className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">{book.author}</p>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <p className="truncate text-[11px] text-[var(--text-muted)] font-mono-num">
+                    {book.category} · {formatBytes(book.fileSize)}
+                    {pct > 0 ? ` · ${pct}%` : ''}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBook(book)}
+                    aria-label={t.library.bookDetails}
+                    className="flex min-h-[32px] min-w-[32px] shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-muted)]"
+                  >
+                    <Info className="h-4 w-4" />
+                  </button>
                 </div>
               </article>
             );
