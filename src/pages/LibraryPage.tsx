@@ -39,6 +39,13 @@ export const LibraryPage: React.FC = () => {
   const [newColName, setNewColName] = useState('');
   const [showNewCol, setShowNewCol] = useState(false);
   const [selectedBook, setSelectedBook] = useState<BookRecord | null>(null);
+  const [libraryTab, setLibraryTab] = useState<'books' | 'authors'>('books');
+  const [selectedAuthor, setSelectedAuthor] = useState<string | null>(null);
+  const authors = useMemo(() => {
+    const map = new Map<string, BookRecord[]>();
+    for (const b of books) { const a = (b.author || 'Unknown').trim() || 'Unknown'; map.set(a, [...(map.get(a) ?? []), b]); }
+    return Array.from(map.entries()).map(([name, list]) => ({name, list})).sort((x, y) => x.name.localeCompare(y.name));
+  }, [books]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -51,6 +58,7 @@ export const LibraryPage: React.FC = () => {
   const filteredBooks = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = books.filter((b) => {
+      if (selectedAuthor && (b.author || 'Unknown').trim() !== selectedAuthor) return false;
       if (filterScope === 'favorites' && !b.favorite) return false;
       if (filterScope === 'completed' && !b.completed) return false;
       if (filterScope.startsWith('col:')) {
@@ -76,7 +84,7 @@ export const LibraryPage: React.FC = () => {
       }
       return (b.lastOpenedAt ?? b.addedAt) - (a.lastOpenedAt ?? a.addedAt);
     });
-  }, [books, filterScope, positions, search, sortBy]);
+  }, [books, filterScope, positions, search, sortBy, selectedAuthor]);
 
   const handleCreateCollection = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -182,6 +190,28 @@ export const LibraryPage: React.FC = () => {
         </form>
       )}
 
+      {/* Books / Authors Tabs */}
+      <div className="grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
+        <button type="button" onClick={() => { setLibraryTab('books'); setSelectedAuthor(null); }} className={`min-h-[44px] rounded-xl text-sm font-semibold ${libraryTab === 'books' && !selectedAuthor ? 'bg-[var(--accent-emerald)] text-white' : 'text-[var(--text-secondary)]'}`}>စာအုပ်အားလုံး ({books.length})</button>
+        <button type="button" onClick={() => setLibraryTab('authors')} className={`min-h-[44px] rounded-xl text-sm font-semibold ${libraryTab === 'authors' ? 'bg-[var(--accent-emerald)] text-white' : 'text-[var(--text-secondary)]'}`}>စာရေးဆရာများ ({authors.length})</button>
+      </div>
+      {selectedAuthor && (
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={() => { setSelectedAuthor(null); setLibraryTab('authors'); }} className="min-h-[40px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-sm">← စာရေးဆရာများ</button>
+          <h2 className="font-display text-lg font-semibold truncate">{selectedAuthor}</h2>
+        </div>
+      )}
+      {libraryTab === 'authors' && !selectedAuthor ? (
+        <div className="space-y-2">
+          {authors.length === 0 ? <p className="text-sm text-[var(--text-muted)]">{t.library.emptyLibrary}</p> : authors.map(({name, list}) => (
+            <button key={name} type="button" onClick={() => { setSelectedAuthor(name); setLibraryTab('books'); }} className="flex w-full items-center gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-left hover:bg-[var(--bg-surface-muted)]">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent-emerald-soft)] font-display text-lg font-bold text-[var(--accent-emerald)]">{name.slice(0, 1)}</span>
+              <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{name}</span><span className="block text-xs text-[var(--text-muted)]">{list.length} books</span></span>
+              <span className="text-[var(--text-muted)]">›</span>
+            </button>
+          ))}
+        </div>
+      ) : (<>
       {/* Search + Sort Controls */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
@@ -395,6 +425,7 @@ export const LibraryPage: React.FC = () => {
         </div>
       )}
 
+      </>)}
       {/* Local Storage Info Notice */}
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-4 text-xs text-[var(--text-secondary)]">
         <p className="font-semibold text-[var(--text-primary)]">{t.library.storageBannerTitle}</p>

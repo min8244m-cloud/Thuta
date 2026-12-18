@@ -662,6 +662,12 @@ export const EpubReaderView: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    const onFs = () => { if (!document.fullscreenElement) setIsFullscreen(false); };
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
   const toggleFullscreen = async () => {
     try {
       if (!document.fullscreenElement && rootRef.current?.requestFullscreen) {
@@ -700,7 +706,7 @@ export const EpubReaderView: React.FC = () => {
       className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     >
       {/* Reader Header */}
-      <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 sm:px-4 pt-safe">
+      {!isFullscreen && (<header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 sm:px-4 pt-safe">
         <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
@@ -789,7 +795,8 @@ export const EpubReaderView: React.FC = () => {
             {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
         </div>
-      </header>
+      </header>)}
+      {isFullscreen && (<button type="button" onClick={() => void toggleFullscreen()} aria-label={t.reader.exitFullscreen} className="fixed right-3 top-3 z-[60] flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm"><Minimize2 className="h-5 w-5" /></button>)}
 
       {/* Main Reader Viewport */}
       <div className="relative flex-1 overflow-hidden" style={{backgroundColor: bg}}>
@@ -1245,8 +1252,8 @@ export const EpubReaderView: React.FC = () => {
         )}
       </div>
 
-      {/* Reader Footer (Chapter Navigation + Progress) */}
-      <footer
+      {/* Reader Footer */}
+      {!isFullscreen && (<footer
         className={`border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 pb-safe ${
           track ? 'mb-[calc(72px+env(safe-area-inset-bottom))]' : ''
         }`}
@@ -1282,9 +1289,9 @@ export const EpubReaderView: React.FC = () => {
             <ChevronRight className="h-4 w-4" />
           </button>
         </div>
-      </footer>
+      </footer>)}
 
-      <PersistentPlayer insideReader />
+      {!isFullscreen && <PersistentPlayer insideReader /> }
     </div>
   );
 };

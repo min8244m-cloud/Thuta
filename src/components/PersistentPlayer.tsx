@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useRef, useState} from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -9,6 +9,7 @@ import {
   SkipForward,
   Square,
   Volume2,
+  X,
 } from 'lucide-react';
 import {useApp} from '../context/AppContext';
 import {useAudio} from '../context/AudioContext';
@@ -50,6 +51,9 @@ export const PersistentPlayer: React.FC<{insideReader?: boolean}> = ({insideRead
   } = useAudio();
 
   const [customMinutes, setCustomMinutes] = useState('25');
+  const [dragX, setDragX] = useState(0);
+  const touchStartX = useRef<number | null>(null);
+  const dismissPlayer = () => { setDragX(0); void stopNarration(); };
 
   if (!track) return null;
 
@@ -61,8 +65,12 @@ export const PersistentPlayer: React.FC<{insideReader?: boolean}> = ({insideRead
     <>
       {/* Persistent Mini-Player */}
       <div
-        className={`fixed left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md transition-transform ${
-          insideReader ? 'bottom-0' : 'bottom-[64px] lg:bottom-0 lg:left-64'
+        onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
+        onTouchMove={(e) => { if (touchStartX.current !== null) setDragX(e.touches[0].clientX - touchStartX.current); }}
+        onTouchEnd={() => { if (Math.abs(dragX) > 80) dismissPlayer(); else setDragX(0); touchStartX.current = null; }}
+        style={{transform: `translateX(${dragX}px)`, opacity: Math.max(0.35, 1 - Math.abs(dragX) / 220)}}
+        className={`fixed left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md touch-pan-y ${
+          insideReader ? 'bottom-0 pb-safe' : 'bottom-[calc(64px+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-0 lg:left-64'
         }`}
       >
         {/* Thin progress line */}
@@ -126,6 +134,14 @@ export const PersistentPlayer: React.FC<{insideReader?: boolean}> = ({insideRead
               className="min-h-[44px] min-w-[44px] hidden sm:flex items-center justify-center rounded-xl hover:bg-[var(--bg-surface-muted)]"
             >
               <ChevronUp className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={dismissPlayer}
+              aria-label="Close player"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[var(--text-muted)] hover:bg-[var(--bg-surface-muted)] hover:text-red-500"
+            >
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>

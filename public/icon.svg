@@ -1,12 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="112" fill="#0B533C"/>
-  <rect x="28" y="28" width="456" height="456" rx="92" stroke="#D8B254" stroke-opacity="0.35" stroke-width="4"/>
-  <!-- Open Book Pages -->
-  <path d="M256 154C224 134 166 128 118 142C109.163 144.577 104 152.79 104 162V344C104 355.046 112.954 363.261 123.762 361.099C168.4 352.172 222.5 357.5 256 378C289.5 357.5 343.6 352.172 388.238 361.099C399.046 363.261 408 355.046 408 344V162C408 152.79 402.837 144.577 394 142C346 128 288 134 256 154Z" fill="#FBFBF8"/>
-  <path d="M256 154V378" stroke="#0B533C" stroke-width="8" stroke-linecap="round"/>
-  <!-- Gold Audio Waveform Accent -->
-  <path d="M164 232V268M188 214V286M212 228V272" stroke="#0E6B4E" stroke-width="12" stroke-linecap="round"/>
-  <path d="M300 228V272M324 214V286M348 232V268" stroke="#C59B38" stroke-width="12" stroke-linecap="round"/>
-  <!-- Gold Bookmark Ribbon -->
-  <path d="M294 137V208L316 194L338 208V135" fill="#D8B254"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0B3D2E"/>
+  <g fill="none" stroke="#F2C14E" stroke-width="14" stroke-linecap="round">
+    <path d="M92 196a84 84 0 0 0 0 120"/><path d="M64 176a116 116 0 0 0 0 160"/>
+    <path d="M420 196a84 84 0 0 1 0 120"/><path d="M448 176a116 116 0 0 1 0 160"/>
+  </g>
+  <path d="M256 158c-34-22-86-26-124-12v214c38-14 90-10 124 12 34-22 86-26 124-12V146c-38-14-90-10-124 12Z" fill="#3D2E12" stroke="#F7D774" stroke-width="16" stroke-linejoin="round"/>
+  <path d="M256 158v214" stroke="#F7D774" stroke-width="10"/>
+  <path d="M228 214l84 42-84 42Z" fill="#F7D774"/>
+  <g stroke="#F2C14E" stroke-width="9" stroke-linecap="round"><path d="M162 196h56M162 322h56M294 196h56M294 322h56"/></g>
 </svg>

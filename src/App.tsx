@@ -208,7 +208,7 @@ const MainShell: React.FC<{
 
         <main
           className={`flex-1 mx-auto w-full max-w-6xl px-4 py-6 sm:px-8 sm:py-8 ${
-            track ? 'pb-40 lg:pb-24' : 'pb-24 lg:pb-10'
+            track ? 'pb-48 lg:pb-24' : 'pb-28 lg:pb-10'
           }`}
         >
           {activeTab === 'home' && <HomePage />}
