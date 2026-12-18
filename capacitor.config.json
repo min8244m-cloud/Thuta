@@ -1,6 +1,6 @@
 {
-  "appId": "com.thuta.library",
-  "appName": "THUTA'S LIBRARY",
+  "appId": "com.thuta.reader",
+  "appName": "Thuta Reader",
   "webDir": "dist",
   "android": {
     "allowMixedContent": false,
