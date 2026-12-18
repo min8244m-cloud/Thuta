@@ -731,7 +731,10 @@ export const EpubReaderView: React.FC = () => {
 
   useEffect(() => {
     const id = window.setTimeout(() => {
-      try { renditionRef.current?.resize(); } catch { /* ignore */ }
+      try {
+        const el = viewerRef.current;
+        if (el && renditionRef.current) renditionRef.current.resize(el.clientWidth, el.clientHeight);
+      } catch { /* ignore */ }
     }, 60);
     return () => window.clearTimeout(id);
   }, [showChrome, isFullscreen]);
