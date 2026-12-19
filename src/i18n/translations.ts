@@ -7,6 +7,7 @@ export const TRANSLATIONS = {
     nav: {
       home: 'Home',
       library: 'Library',
+      roadmap: 'Roadmap',
       audio: 'Audio',
       bookmarks: 'Bookmarks',
       settings: 'Settings',
@@ -211,6 +212,7 @@ export const TRANSLATIONS = {
     nav: {
       home: 'ပင်မ',
       library: 'စာအုပ်စင်',
+      roadmap: 'လမ်းညွှန်',
       audio: 'အသံ',
       bookmarks: 'မှတ်စုများ',
       settings: 'ဆက်တင်',

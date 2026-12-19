@@ -1,6 +1,6 @@
 export type ThemeMode = 'light' | 'dark' | 'amoled';
 export type UILanguage = 'en' | 'my';
-export type NavTab = 'home' | 'library' | 'audio' | 'bookmarks' | 'settings';
+export type NavTab = 'home' | 'library' | 'roadmap' | 'audio' | 'bookmarks' | 'settings';
 
 export type ReaderAlignment = 'left' | 'justify';
 export type ReaderFlow = 'paginated' | 'scrolled';

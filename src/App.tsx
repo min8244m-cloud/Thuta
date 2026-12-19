@@ -7,6 +7,7 @@ import {
   Headphones,
   Home,
   Library,
+  Map as MapIcon,
   Moon,
   Settings,
   Sun,
@@ -25,6 +26,7 @@ import {AudioPage} from './pages/AudioPage';
 import {BookmarksPage} from './pages/BookmarksPage';
 import {HomePage} from './pages/HomePage';
 import {LibraryPage} from './pages/LibraryPage';
+import {RoadmapPage} from './pages/RoadmapPage';
 import {SettingsPage} from './pages/SettingsPage';
 import type {NavTab} from './types/library';
 
@@ -82,6 +84,7 @@ const MainShell: React.FC<{
   const navItems: Array<{id: NavTab; label: string; Icon: typeof Home}> = [
     {id: 'home', label: t.nav.home, Icon: Home},
     {id: 'library', label: t.nav.library, Icon: Library},
+    {id: 'roadmap', label: t.nav.roadmap, Icon: MapIcon},
     {id: 'audio', label: t.nav.audio, Icon: Headphones},
     {id: 'bookmarks', label: t.nav.bookmarks, Icon: Bookmark},
     {id: 'settings', label: t.nav.settings, Icon: Settings},
@@ -213,6 +216,7 @@ const MainShell: React.FC<{
         >
           {activeTab === 'home' && <HomePage />}
           {activeTab === 'library' && <LibraryPage />}
+          {activeTab === 'roadmap' && <RoadmapPage />}
           {activeTab === 'audio' && <AudioPage />}
           {activeTab === 'bookmarks' && <BookmarksPage />}
           {activeTab === 'settings' && <SettingsPage />}
@@ -224,7 +228,7 @@ const MainShell: React.FC<{
         aria-label="Mobile navigation"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md pb-safe"
       >
-        <div className="grid grid-cols-5 h-16 items-center">
+        <div className="grid grid-cols-6 h-16 items-center">
           {navItems.map(({id, label, Icon}) => {
             const active = activeTab === id;
             return (
