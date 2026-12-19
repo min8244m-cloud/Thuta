@@ -160,6 +160,10 @@ export interface SpeechSegment {
   index: number;
   text: string;
   cfiRange?: string;
+  // Tap-to-read mapping: which block element + char range inside it.
+  blockIndex?: number;
+  charStart?: number;
+  charEnd?: number;
 }
 
 export type SleepTimerMode = 'off' | 'minutes' | 'end-of-chapter';

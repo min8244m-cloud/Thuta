@@ -165,24 +165,50 @@ export const RoadmapPage: React.FC = () => {
     });
   };
 
-  const listen = (domain: RoadmapDomain, book: RoadmapBook) => {
-    const parts = [
-      `${book.title}. ${book.author}.`,
-      book.summary,
-      ...book.keys,
-      ...book.actions,
-      book.quote,
-      ...(book.deep?.sections.flatMap((s) => [s.heading, ...s.paragraphs]) ?? []),
-    ];
+  // Parts in narration order; each part knows its first segment index so a
+  // tap on any paragraph can start reading from there (tap-to-read).
+  const narrationParts = (book: RoadmapBook): string[] => [
+    `${book.title}. ${book.author}.`,
+    book.summary,
+    ...book.keys,
+    ...book.actions,
+    book.quote,
+    ...(book.deep?.sections.flatMap((sec) => [sec.heading, ...sec.paragraphs]) ?? []),
+  ];
+  const listen = (domain: RoadmapDomain, book: RoadmapBook, fromPart = 0) => {
+    const parts = narrationParts(book);
+    const segments = parts.flatMap((part) => splitTextIntoSegments(part));
+    let startIndex = 0;
+    for (let i = 0; i < Math.min(fromPart, parts.length); i++) {
+      startIndex += splitTextIntoSegments(parts[i]).length;
+    }
     void startNarration({
       bookId: `roadmap-${book.id}`,
       bookTitle: book.title,
       chapterTitle: domain.myanmar,
       chapterHref: `roadmap-${book.id}`,
-      segments: splitTextIntoSegments(parts.join('\n')),
-      startIndex: 0,
+      segments,
+      startIndex: Math.min(startIndex, Math.max(0, segments.length - 1)),
     });
   };
+  // Part indexes: 0 title, 1 summary, then keys, actions, quote, deep.
+  const partIndex = (book: RoadmapBook, kind: 'summary' | 'key' | 'action' | 'quote' | 'deep', i = 0, j = 0) => {
+    if (kind === 'summary') return 1;
+    if (kind === 'key') return 2 + i;
+    if (kind === 'action') return 2 + book.keys.length + i;
+    if (kind === 'quote') return 2 + book.keys.length + book.actions.length;
+    let idx = 3 + book.keys.length + book.actions.length;
+    const sections = book.deep?.sections ?? [];
+    for (let sIdx = 0; sIdx < i && sIdx < sections.length; sIdx++) {
+      idx += 1 + sections[sIdx].paragraphs.length;
+    }
+    return idx + 1 + j;
+  };
+  const tapProps = (domain: RoadmapDomain, book: RoadmapBook, part: number) => ({
+    onClick: () => listen(domain, book, part),
+    title: 'ထောက်တဲ့နေရာက စဖတ်ရန်',
+    className: 'cursor-pointer rounded-lg px-1 -mx-1 active:bg-[var(--accent-emerald-soft)]',
+  });
 
   if (error) {
     return (
@@ -403,27 +429,28 @@ export const RoadmapPage: React.FC = () => {
             </div>
           </div>
 
+          <p className="text-xs text-[var(--text-muted)]">🎧 ဖတ်စေချင်တဲ့ စာပိုဒ်ကို ထောက်နှိပ်ရင် အဲဒီနေရာက စဖတ်ပါမယ်</p>
           <section className="space-y-2">
             <h3 className="font-bold">အနှစ်ချုပ်</h3>
-            <p className="text-[15px] leading-[1.95]">{book.summary}</p>
+            <p {...tapProps(domain, book, partIndex(book, 'summary'))} className="cursor-pointer rounded-lg px-1 -mx-1 text-[15px] leading-[1.95] active:bg-[var(--accent-emerald-soft)]">{book.summary}</p>
           </section>
           <section className="space-y-2">
             <h3 className="font-bold">အဓိက အချက်များ</h3>
-            {book.keys.map((k) => (
-              <p key={k} className="text-[15px] leading-[1.95]">
+            {book.keys.map((k, i) => (
+              <p key={k} onClick={() => listen(domain, book, partIndex(book, 'key', i))} title="ထောက်တဲ့နေရာက စဖတ်ရန်" className="cursor-pointer rounded-lg px-1 -mx-1 text-[15px] leading-[1.95] active:bg-[var(--accent-emerald-soft)]">
                 • {k}
               </p>
             ))}
           </section>
           <section className="space-y-2">
             <h3 className="font-bold">လက်တွေ့ လုပ်ဆောင်ရန်</h3>
-            {book.actions.map((a) => (
-              <p key={a} className="text-[15px] leading-[1.95]">
+            {book.actions.map((a, i) => (
+              <p key={a} onClick={() => listen(domain, book, partIndex(book, 'action', i))} title="ထောက်တဲ့နေရာက စဖတ်ရန်" className="cursor-pointer rounded-lg px-1 -mx-1 text-[15px] leading-[1.95] active:bg-[var(--accent-emerald-soft)]">
                 ✓ {a}
               </p>
             ))}
           </section>
-          <blockquote className="rounded-2xl border-l-4 border-[var(--accent-emerald)] bg-[var(--bg-surface)] p-4 text-[15px] italic leading-[1.95]">
+          <blockquote onClick={() => listen(domain, book, partIndex(book, 'quote'))} title="ထောက်တဲ့နေရာက စဖတ်ရန်" className="cursor-pointer rounded-2xl border-l-4 border-[var(--accent-emerald)] bg-[var(--bg-surface)] p-4 text-[15px] italic leading-[1.95] active:bg-[var(--accent-emerald-soft)]">
             “{book.quote}”
           </blockquote>
 
@@ -433,11 +460,11 @@ export const RoadmapPage: React.FC = () => {
                 <BookOpen className="h-5 w-5 text-[var(--accent-emerald)]" aria-hidden="true" />
                 အသေးစိတ် အနှစ်ချုပ်
               </h3>
-              {book.deep.sections.map((sec) => (
+              {book.deep.sections.map((sec, sIdx) => (
                 <div key={sec.heading} className="space-y-2">
                   <h4 className="font-semibold text-[var(--accent-emerald)]">{sec.heading}</h4>
                   {sec.paragraphs.map((p, i) => (
-                    <p key={i} className="text-[15px] leading-[1.95]">
+                    <p key={i} onClick={() => listen(domain, book, partIndex(book, 'deep', sIdx, i))} title="ထောက်တဲ့နေရာက စဖတ်ရန်" className="cursor-pointer rounded-lg px-1 -mx-1 text-[15px] leading-[1.95] active:bg-[var(--accent-emerald-soft)]">
                       {p}
                     </p>
                   ))}

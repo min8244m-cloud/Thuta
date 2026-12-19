@@ -118,6 +118,10 @@ export const EpubReaderView: React.FC = () => {
   const [showChrome, setShowChrome] = useState(true);
   const [pageAnim, setPageAnim] = useState<'next' | 'prev' | null>(null);
   const tapActionRef = useRef<(ratio: number) => void>(() => {});
+  const [tapReadMode, setTapReadMode] = useState(false);
+  const tapReadModeRef = useRef(false);
+  tapReadModeRef.current = tapReadMode;
+  const tapReadActionRef = useRef<(blockIndex: number, charOffset: number) => void>(() => {});
 
   const [panel, setPanel] = useState<'none' | 'toc' | 'search' | 'appearance'>('none');
   const [searchQuery, setSearchQuery] = useState('');
@@ -371,23 +375,90 @@ export const EpubReaderView: React.FC = () => {
           doc.head?.appendChild(styleEl);
           // Tap zones: left = prev page, right = next page, centre =
           // toggle header/player. Ignore taps that select text or hit links.
+          // Tap-to-read: with headphones mode ON a tap on the text (not the
+          // page-turn edges) starts narration from that sentence; a
+          // long-press does the same at any time.
+          const blockSelector = 'p, h1, h2, h3, h4, li, blockquote';
+          const locateTap = (x: number, y: number): {blockIndex: number; charOffset: number} | null => {
+            try {
+              const d = doc as Document & {
+                caretRangeFromPoint?: (x: number, y: number) => Range | null;
+                caretPositionFromPoint?: (x: number, y: number) => {offsetNode: Node; offset: number} | null;
+              };
+              let node: Node | null = null;
+              let offset = 0;
+              const range = d.caretRangeFromPoint?.(x, y);
+              if (range) { node = range.startContainer; offset = range.startOffset; }
+              else {
+                const pos = d.caretPositionFromPoint?.(x, y);
+                if (pos) { node = pos.offsetNode; offset = pos.offset; }
+              }
+              const el = (node?.nodeType === 1 ? (node as HTMLElement) : node?.parentElement) ?? null;
+              const block = el?.closest?.(blockSelector) as HTMLElement | null;
+              if (!block) return null;
+              const blocks = Array.from(doc.body.querySelectorAll(blockSelector))
+                .filter((b) => (b.textContent || '').replace(/\s+/g, ' ').trim().length > 0);
+              const blockIndex = blocks.indexOf(block);
+              if (blockIndex < 0) return null;
+              let charOffset = 0;
+              if (node) {
+                const pre = doc.createRange();
+                pre.selectNodeContents(block);
+                pre.setEnd(node, offset);
+                charOffset = pre.toString().replace(/\s+/g, ' ').length;
+              }
+              return {blockIndex, charOffset};
+            } catch { return null; }
+          };
+          let suppressClickUntil = 0;
           doc.addEventListener('click', (ev: MouseEvent) => {
+            if (Date.now() < suppressClickUntil) return;
             const sel = doc.getSelection?.()?.toString()?.trim();
             if (sel) return;
             const target = ev.target as HTMLElement | null;
             if (target?.closest?.('a')) return;
             const w = doc.documentElement?.clientWidth || window.innerWidth || 1;
-            tapActionRef.current(ev.clientX / w);
+            const ratio = ev.clientX / w;
+            if (tapReadModeRef.current && (settings.reader.flow !== 'paginated' || (ratio >= 0.15 && ratio <= 0.85))) {
+              const loc = locateTap(ev.clientX, ev.clientY);
+              if (loc) { tapReadActionRef.current(loc.blockIndex, loc.charOffset); return; }
+            }
+            tapActionRef.current(ratio);
           });
           let touchX: number | null = null;
+          let touchY: number | null = null;
+          let longPressTimer: number | null = null;
+          const clearLongPress = () => {
+            if (longPressTimer !== null) { window.clearTimeout(longPressTimer); longPressTimer = null; }
+          };
           doc.addEventListener('touchstart', (ev: TouchEvent) => {
             touchX = ev.touches[0]?.clientX ?? null;
+            touchY = ev.touches[0]?.clientY ?? null;
+            clearLongPress();
+            if (touchX !== null && touchY !== null) {
+              const lx = touchX; const ly = touchY;
+              longPressTimer = window.setTimeout(() => {
+                longPressTimer = null;
+                const loc = locateTap(lx, ly);
+                if (loc) {
+                  suppressClickUntil = Date.now() + 700;
+                  tapReadActionRef.current(loc.blockIndex, loc.charOffset);
+                }
+              }, 550);
+            }
+          }, {passive: true});
+          doc.addEventListener('touchmove', (ev: TouchEvent) => {
+            if (touchX === null || touchY === null) return;
+            const dx = (ev.touches[0]?.clientX ?? touchX) - touchX;
+            const dy = (ev.touches[0]?.clientY ?? touchY) - touchY;
+            if (Math.abs(dx) > 12 || Math.abs(dy) > 12) clearLongPress();
           }, {passive: true});
           doc.addEventListener('touchend', (ev: TouchEvent) => {
+            clearLongPress();
             if (touchX === null) return;
             const dx = (ev.changedTouches[0]?.clientX ?? touchX) - touchX;
-            touchX = null;
-            if (Math.abs(dx) > 60) tapActionRef.current(dx < 0 ? 0.9 : 0.1);
+            touchX = null; touchY = null;
+            if (Math.abs(dx) > 60 && Date.now() >= suppressClickUntil) tapActionRef.current(dx < 0 ? 0.9 : 0.1);
           }, {passive: true});
         });
 
@@ -512,10 +583,12 @@ export const EpubReaderView: React.FC = () => {
     const nodes = Array.from(doc.body.querySelectorAll('p, h1, h2, h3, h4, li, blockquote'));
     const segments: SpeechSegment[] = [];
     let index = 0;
+    let blockIndex = -1;
 
     for (const el of nodes) {
       const rawText = el.textContent?.replace(/\s+/g, ' ').trim() || '';
       if (!rawText) continue;
+      blockIndex += 1;
 
       let cfiRange: string | undefined;
       if (contents?.cfiFromRange) {
@@ -529,11 +602,19 @@ export const EpubReaderView: React.FC = () => {
       }
 
       const subChunks = splitTextIntoSegments(rawText);
+      let cursor = 0;
       for (const sub of subChunks) {
+        const found = rawText.indexOf(sub.text, cursor);
+        const charStart = found >= 0 ? found : cursor;
+        const charEnd = charStart + sub.text.length;
+        cursor = charEnd;
         segments.push({
           index: index++,
           text: sub.text,
           cfiRange,
+          blockIndex,
+          charStart,
+          charEnd,
         });
       }
     }
@@ -560,6 +641,45 @@ export const EpubReaderView: React.FC = () => {
       segments,
     });
   }, [bookRecord, chapterTitle, extractVisibleChapterSegments, pushToast, startNarration]);
+
+  // Tap-to-read: start narration from the tapped sentence, then continue
+  // sequentially. Highlight + page-follow reuse the spoken-segment effect.
+  const handleTapRead = useCallback(async (blockIndex: number, charOffset: number) => {
+    if (!bookRecord) return;
+    const segments = extractVisibleChapterSegments();
+    if (segments.length === 0) {
+      pushToast('error', 'No readable text found on this chapter.');
+      return;
+    }
+    let startIndex = segments.findIndex(
+      (seg) => seg.blockIndex === blockIndex && charOffset < (seg.charEnd ?? Infinity),
+    );
+    if (startIndex < 0) {
+      startIndex = segments.findIndex((seg) => (seg.blockIndex ?? -1) > blockIndex);
+    }
+    if (startIndex < 0) startIndex = segments.length - 1;
+    setTapReadMode(true);
+    setShowChrome(true);
+    await startNarration({
+      bookId: bookRecord.id,
+      bookTitle: bookRecord.title,
+      chapterTitle: chapterTitle || bookRecord.title,
+      chapterHref: currentChapterRef.current.href || 'chapter',
+      segments,
+      startIndex,
+    });
+  }, [bookRecord, chapterTitle, extractVisibleChapterSegments, pushToast, startNarration]);
+  tapReadActionRef.current = (b, c) => { void handleTapRead(b, c); };
+
+  const toggleTapReadMode = useCallback(() => {
+    setTapReadMode((prev) => {
+      const next = !prev;
+      pushToast('info', next
+        ? '🎧 ဖတ်စေချင်တဲ့ စာကြောင်းကို ထောက်နှိပ်ပါ — အဲဒီနေရာက စဖတ်ပါမယ်'
+        : 'Tap-to-read ပိတ်လိုက်ပါပြီ');
+      return next;
+    });
+  }, [pushToast]);
 
   // Register chapter auto-advance for audiobook playback
   useEffect(() => {
@@ -769,10 +889,12 @@ export const EpubReaderView: React.FC = () => {
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={() => void handleListenCurrentChapter()}
-            aria-label={t.reader.listenChapter}
-            title={t.reader.listenChapter}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-emerald-soft)] px-3 text-xs font-semibold text-[var(--accent-emerald)] hover:bg-[var(--accent-emerald)] hover:text-white transition-colors"
+            onClick={toggleTapReadMode}
+            onDoubleClick={() => void handleListenCurrentChapter()}
+            aria-label="ထောက်တဲ့နေရာက စဖတ်ရန်"
+            aria-pressed={tapReadMode}
+            title="ထောက်တဲ့နေရာက စဖတ်ရန်"
+            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${tapReadMode ? 'bg-[var(--accent-emerald)] text-white' : 'bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]'}`}
           >
             <Headphones className="h-4 w-4" />
             <span className="hidden md:inline">{t.reader.listenChapter}</span>
@@ -838,6 +960,13 @@ export const EpubReaderView: React.FC = () => {
           </button>
         </div>
       </header>)}
+      {tapReadMode && !isFullscreen && (
+        <div className="flex items-center justify-center gap-2 bg-[var(--accent-emerald)] px-3 py-1.5 text-center text-xs font-semibold text-white">
+          <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>ဖတ်စေချင်တဲ့ စာကြောင်းကို ထောက်နှိပ်ပါ — အဲဒီနေရာက စဖတ်ပါမယ် (ဘေးအစွန်းနှိပ်ရင် စာမျက်နှာလှန်မယ်)</span>
+          <button type="button" onClick={() => setTapReadMode(false)} aria-label="ပိတ်ရန်" className="shrink-0 rounded-full p-0.5 hover:bg-white/20"><X className="h-3.5 w-3.5" /></button>
+        </div>
+      )}
       {isFullscreen && (<button type="button" onClick={() => void toggleFullscreen()} aria-label={t.reader.exitFullscreen} className="fixed right-3 top-3 z-[60] flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm"><Minimize2 className="h-5 w-5" /></button>)}
 
       {/* Main Reader Viewport */}
