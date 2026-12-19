@@ -122,6 +122,24 @@ export const EpubReaderView: React.FC = () => {
   const tapReadModeRef = useRef(false);
   tapReadModeRef.current = tapReadMode;
   const tapReadActionRef = useRef<(blockIndex: number, charOffset: number) => void>(() => {});
+  const [showTapBanner, setShowTapBanner] = useState(false);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const autoScrollRef = useRef(true);
+  autoScrollRef.current = autoScroll;
+  const [autoScrollPaused, setAutoScrollPaused] = useState(false);
+  const manualScrollUntilRef = useRef(0);
+  const lastRelocatedUiRef = useRef(0);
+  const saveProgressTimerRef = useRef<number | null>(null);
+  const highlightsSigRef = useRef('');
+  const ttsActiveElRef = useRef<HTMLElement | null>(null);
+
+  // Tap-to-read banner: overlay only, auto-hides so it never covers text.
+  useEffect(() => {
+    if (!tapReadMode) { setShowTapBanner(false); return; }
+    setShowTapBanner(true);
+    const id = window.setTimeout(() => setShowTapBanner(false), 4000);
+    return () => window.clearTimeout(id);
+  }, [tapReadMode]);
 
   const [panel, setPanel] = useState<'none' | 'toc' | 'search' | 'appearance'>('none');
   const [searchQuery, setSearchQuery] = useState('');
@@ -192,6 +210,8 @@ export const EpubReaderView: React.FC = () => {
           margin: '0 !important',
           padding: '0 !important',
           'overflow-x': 'hidden !important',
+          '-webkit-overflow-scrolling': 'touch',
+          'overscroll-behavior-y': 'contain',
         },
         body: {
           background: `${bg} !important`,
@@ -227,6 +247,10 @@ export const EpubReaderView: React.FC = () => {
         'img, svg, table, pre': {
           'max-width': '100% !important',
           height: 'auto !important',
+        },
+        img: {
+          'content-visibility': 'auto',
+          'contain-intrinsic-size': 'auto 300px',
         },
         'h1, h2, h3, h4': {
           color: `${fg} !important`,
@@ -264,6 +288,9 @@ export const EpubReaderView: React.FC = () => {
   useEffect(() => {
     const rendition = renditionRef.current;
     if (!rendition) return;
+    const sig = bookHighlights.map((h) => h.id + h.cfiRange).join('|');
+    if (sig === highlightsSigRef.current) return;
+    highlightsSigRef.current = sig;
     for (const hl of bookHighlights) {
       try {
         rendition.annotations.remove(hl.cfiRange, 'highlight');
@@ -286,53 +313,66 @@ export const EpubReaderView: React.FC = () => {
         // ignore invalid range for current section
       }
     }
-  }, [bookHighlights, currentCfi]);
+  }, [bookHighlights]);
 
-  // Synchronize spoken sentence highlight during TTS playback
+  // Spoken highlight + auto-scroll. DOM class on the paragraph (cheap,
+  // no annotation redraw, no rendition.display jump while scrolling).
   useEffect(() => {
-    const rendition = renditionRef.current;
-    if (!rendition) return;
-
-    if (spokenHighlightCfiRef.current) {
-      try {
-        rendition.annotations.remove(spokenHighlightCfiRef.current, 'highlight');
-      } catch {
-        // ignore
-      }
-      spokenHighlightCfiRef.current = null;
-    }
-
+    const clearActive = () => {
+      ttsActiveElRef.current?.classList.remove('thuta-tts-active');
+      ttsActiveElRef.current = null;
+    };
     if (
-      settings.tts.highlightSpokenSentence &&
-      track?.bookId === activeReaderBookId &&
-      currentSegment?.cfiRange
-    ) {
-      try {
-        rendition.annotations.highlight(
-          currentSegment.cfiRange,
-          {spoken: true},
-          () => {},
-          'thuta-spoken-highlight',
-          {
-            fill: '#D8B254',
-            'fill-opacity': '0.42',
-          },
-        );
-        spokenHighlightCfiRef.current = currentSegment.cfiRange;
-        if (isPlaying) {
-          void rendition.display(currentSegment.cfiRange).catch(() => {});
-        }
-      } catch {
-        // ignore if CFI belongs to another chapter
+      !settings.tts.highlightSpokenSentence ||
+      track?.bookId !== activeReaderBookId ||
+      !currentSegment
+    ) { clearActive(); return; }
+
+    const rendition = renditionRef.current as unknown as {
+      getContents?: () => Array<{document?: Document}>;
+      display?: (t: string) => Promise<unknown>;
+    } | null;
+    const docs = (rendition?.getContents?.() ?? []).map((c) => c.document).filter(Boolean) as Document[];
+    let activeEl: HTMLElement | null = null;
+    for (const doc of docs) {
+      if (!doc.getElementById('thuta-tts-style')) {
+        const st = doc.createElement('style');
+        st.id = 'thuta-tts-style';
+        st.textContent = '.thuta-tts-active{background:rgba(216,178,84,.48)!important;border-radius:8px;box-shadow:0 0 0 4px rgba(216,178,84,.48);transition:background .35s ease}';
+        doc.head?.appendChild(st);
       }
+      const blocks = Array.from(doc.body?.querySelectorAll('p, h1, h2, h3, h4, li, blockquote') ?? [])
+        .filter((b) => (b.textContent || '').replace(/\s+/g, ' ').trim().length > 0);
+      const idx = currentSegment.blockIndex;
+      if (typeof idx === 'number' && blocks[idx]) {
+        const txt = (blocks[idx].textContent || '').replace(/\s+/g, ' ').trim();
+        if (txt.includes(currentSegment.text.slice(0, 24))) { activeEl = blocks[idx] as HTMLElement; break; }
+      }
+      const found = blocks.find((b) => (b.textContent || '').replace(/\s+/g, ' ').includes(currentSegment.text.slice(0, 40)));
+      if (found) { activeEl = found as HTMLElement; break; }
     }
-  }, [
-    activeReaderBookId,
-    currentSegment,
-    isPlaying,
-    settings.tts.highlightSpokenSentence,
-    track?.bookId,
-  ]);
+    if (ttsActiveElRef.current !== activeEl) {
+      clearActive();
+      if (activeEl) { activeEl.classList.add('thuta-tts-active'); ttsActiveElRef.current = activeEl; }
+    }
+    if (!isPlaying || !autoScrollRef.current) return;
+    if (Date.now() < manualScrollUntilRef.current) { setAutoScrollPaused(true); return; }
+    setAutoScrollPaused(false);
+    if (activeEl) {
+      const rect = activeEl.getBoundingClientRect();
+      const vh = activeEl.ownerDocument?.documentElement?.clientHeight || window.innerHeight;
+      const visible = rect.bottom > 60 && rect.top < vh - 60;
+      if (!visible) {
+        if (settings.reader.flow === 'scrolled') {
+          activeEl.scrollIntoView({behavior: 'smooth', block: 'center'});
+        } else if (currentSegment.cfiRange) {
+          void rendition?.display?.(currentSegment.cfiRange)?.catch?.(() => {});
+        }
+      }
+    } else if (settings.reader.flow === 'paginated' && currentSegment.cfiRange) {
+      void rendition?.display?.(currentSegment.cfiRange)?.catch?.(() => {});
+    }
+  }, [activeReaderBookId, currentSegment, isPlaying, settings.tts.highlightSpokenSentence, settings.reader.flow, track?.bookId, autoScroll]);
 
   // Initialize EPUB.js reader
   useEffect(() => {
@@ -447,7 +487,9 @@ export const EpubReaderView: React.FC = () => {
               }, 550);
             }
           }, {passive: true});
+          doc.addEventListener('wheel', () => { manualScrollUntilRef.current = Date.now() + 6000; }, {passive: true});
           doc.addEventListener('touchmove', (ev: TouchEvent) => {
+            manualScrollUntilRef.current = Date.now() + 6000;
             if (touchX === null || touchY === null) return;
             const dx = (ev.touches[0]?.clientX ?? touchX) - touchX;
             const dy = (ev.touches[0]?.clientY ?? touchY) - touchY;
@@ -478,25 +520,30 @@ export const EpubReaderView: React.FC = () => {
           const pct = Math.round(((location?.start?.percentage ?? 0) * 100) * 10) / 10;
           const matchedToc = flatToc.find((item) => href && item.href.includes(href.split('#')[0]));
           const resolvedTitle = matchedToc?.label || bookRecord?.title || 'Chapter';
-
           currentCfiRef.current = cfi;
           currentChapterRef.current = {href, title: resolvedTitle};
-          setCurrentCfi(cfi);
-          setChapterTitle(resolvedTitle);
-          setProgressPct(pct);
           locationsMovedRef.current += 1;
-
+          // Scrolled flow fires this constantly: throttle React state and
+          // debounce the DB write so scrolling stays smooth.
+          const now = Date.now();
+          if (now - lastRelocatedUiRef.current > 350) {
+            lastRelocatedUiRef.current = now;
+            setCurrentCfi(cfi);
+            setChapterTitle(resolvedTitle);
+            setProgressPct(pct);
+          }
           if (cfi) {
-            void saveReadingProgress({
-              bookId: activeReaderBookId,
-              cfi,
-              percentage: pct,
-              chapterHref: href,
-              chapterTitle: resolvedTitle,
-              currentPage: location?.start?.displayed?.page ?? 1,
-              totalPages: location?.start?.displayed?.total ?? 1,
-              updatedAt: Date.now(),
-            });
+            if (saveProgressTimerRef.current) window.clearTimeout(saveProgressTimerRef.current);
+            saveProgressTimerRef.current = window.setTimeout(() => {
+              setCurrentCfi(cfi); setChapterTitle(resolvedTitle); setProgressPct(pct);
+              void saveReadingProgress({
+                bookId: activeReaderBookId, cfi, percentage: pct,
+                chapterHref: href, chapterTitle: resolvedTitle,
+                currentPage: location?.start?.displayed?.page ?? 1,
+                totalPages: location?.start?.displayed?.total ?? 1,
+                updatedAt: Date.now(),
+              });
+            }, 1200);
           }
         });
 
@@ -641,6 +688,20 @@ export const EpubReaderView: React.FC = () => {
       segments,
     });
   }, [bookRecord, chapterTitle, extractVisibleChapterSegments, pushToast, startNarration]);
+
+  const handleListenChapter = useCallback(async (item: TocFlatItem) => {
+    if (!bookRecord) return;
+    setPanel('none');
+    setTapReadMode(true);
+    try { await renditionRef.current?.display(item.href); } catch { /* ignore */ }
+    await new Promise((r) => setTimeout(r, 450));
+    const segments = extractVisibleChapterSegments();
+    if (segments.length === 0) { pushToast('error', 'No readable text found on this chapter.'); return; }
+    await startNarration({
+      bookId: bookRecord.id, bookTitle: bookRecord.title,
+      chapterTitle: item.label, chapterHref: item.href, segments, startIndex: 0,
+    });
+  }, [bookRecord, extractVisibleChapterSegments, pushToast, startNarration]);
 
   // Tap-to-read: start narration from the tapped sentence, then continue
   // sequentially. Highlight + page-follow reuse the spoken-segment effect.
@@ -865,7 +926,7 @@ export const EpubReaderView: React.FC = () => {
   return (
     <div
       ref={rootRef}
-      className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+      className="fixed inset-0 z-50 flex flex-col relative bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     >
       {/* Reader Header */}
       {!isFullscreen && showChrome && (<header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 sm:px-4 pt-safe">
@@ -960,8 +1021,8 @@ export const EpubReaderView: React.FC = () => {
           </button>
         </div>
       </header>)}
-      {tapReadMode && !isFullscreen && (
-        <div className="flex items-center justify-center gap-2 bg-[var(--accent-emerald)] px-3 py-1.5 text-center text-xs font-semibold text-white">
+      {tapReadMode && showTapBanner && !isFullscreen && (
+        <div className="pointer-events-auto absolute inset-x-3 top-16 z-[55] flex items-center justify-center gap-2 rounded-2xl bg-[var(--accent-emerald)]/95 px-3 py-2 text-center text-xs font-semibold text-white shadow-lg">
           <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>ဖတ်စေချင်တဲ့ စာကြောင်းကို ထောက်နှိပ်ပါ — အဲဒီနေရာက စဖတ်ပါမယ် (ဘေးအစွန်းနှိပ်ရင် စာမျက်နှာလှန်မယ်)</span>
           <button type="button" onClick={() => setTapReadMode(false)} aria-label="ပိတ်ရန်" className="shrink-0 rounded-full p-0.5 hover:bg-white/20"><X className="h-3.5 w-3.5" /></button>
@@ -1101,18 +1162,29 @@ export const EpubReaderView: React.FC = () => {
                     <p className="text-sm text-[var(--text-muted)]">{t.common.none}</p>
                   ) : (
                     toc.map((item, idx) => (
-                      <button
-                        key={`${item.id}-${idx}`}
-                        type="button"
-                        onClick={() => {
-                          void renditionRef.current?.display(item.href);
-                          setPanel('none');
-                        }}
-                        style={{paddingLeft: `${12 + item.depth * 14}px`}}
-                        className="w-full min-h-[44px] rounded-xl py-2 pr-3 text-left text-sm hover:bg-[var(--bg-surface-muted)] transition-colors"
-                      >
-                        {item.label}
-                      </button>
+                      <div key={`${item.id}-${idx}`} className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void renditionRef.current?.display(item.href);
+                            setPanel('none');
+                          }}
+                          style={{paddingLeft: `${12 + item.depth * 14}px`}}
+                          className="flex-1 min-h-[44px] rounded-xl py-2 pr-3 text-left text-sm hover:bg-[var(--bg-surface-muted)] transition-colors"
+                        >
+                          {item.label}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleListenChapter(item)}
+                          aria-label={`${item.label} နားထောင်ရန်`}
+                          title="ဒီအခန်းက စဖတ်ရန်"
+                          className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-[var(--accent-emerald-soft)] px-2.5 text-xs font-semibold text-[var(--accent-emerald)]"
+                        >
+                          <Volume2 className="h-4 w-4" />
+                          <span>ဖတ်ရန်</span>
+                        </button>
+                      </div>
                     ))
                   )}
                 </div>
@@ -1407,6 +1479,15 @@ export const EpubReaderView: React.FC = () => {
         )}
       </div>
 
+      {isPlaying && track?.bookId === activeReaderBookId && !isFullscreen && (
+        <button
+          type="button"
+          onClick={() => { manualScrollUntilRef.current = 0; setAutoScrollPaused(false); setAutoScroll((v) => !v); }}
+          className="absolute bottom-24 right-3 z-[55] rounded-full bg-black/60 px-3 py-2 text-xs font-semibold text-white backdrop-blur-sm"
+        >
+          {autoScrollPaused ? '▶ Auto-scroll ပြန်ဖွင့်ရန်' : autoScroll ? 'Auto-scroll: ဖွင့်ထား' : 'Auto-scroll: ပိတ်ထား'}
+        </button>
+      )}
       {!isFullscreen && showChrome && <PersistentPlayer insideReader /> }
     </div>
   );
